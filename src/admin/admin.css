@@ -1,0 +1,248 @@
+.al {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100vh;
+}
+
+@media (max-width: 900px) {
+  .al {
+    grid-template-columns: 1fr;
+  }
+  .al__brand {
+    display: none !important;
+  }
+}
+
+.al__brand {
+  position: relative;
+  background: linear-gradient(135deg, var(--green-800), var(--green-600));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px;
+  overflow: hidden;
+}
+
+.al__blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.al__blob--1 {
+  width: 320px;
+  height: 320px;
+  background: #a6f08f;
+  top: -60px;
+  left: -60px;
+}
+
+.al__blob--2 {
+  width: 260px;
+  height: 260px;
+  background: var(--pink-400);
+  bottom: -40px;
+  right: -40px;
+}
+
+.al__brand-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.al__logo {
+  font-size: 1.6rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.al__logo em {
+  font-size: 0.85rem;
+  font-style: normal;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.al__brand-inner h1 {
+  font-size: 2rem;
+  line-height: 1.25;
+}
+
+.al__brand-inner ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 0.95rem;
+  opacity: 0.95;
+}
+
+.al__img {
+  max-width: 260px;
+  border-radius: 20px;
+  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.3);
+  margin-top: 10px;
+}
+
+.al__form-wrap {
+  display: grid;
+  place-items: center;
+  padding: 32px 24px;
+  background: var(--pink-50);
+}
+
+.al__form {
+  background: #fff;
+  padding: 36px 32px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.al__lock {
+  width: 56px;
+  height: 56px;
+  background: var(--pink-100);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 1.8rem;
+  margin: 0 auto;
+}
+
+.al__form h2 {
+  text-align: center;
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.al__form .muted {
+  text-align: center;
+  font-size: 0.85rem;
+  margin-top: -8px;
+}
+
+.al__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.al__input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px solid var(--pink-100);
+  border-radius: 12px;
+  padding: 6px 12px;
+  transition: 0.2s border-color;
+}
+
+.al__input:focus-within {
+  border-color: var(--green-500);
+}
+
+.al__input i {
+  font-style: normal;
+  opacity: 0.6;
+}
+
+.al__input input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  font: inherit;
+  font-size: 0.95rem;
+  background: transparent;
+}
+
+.al__eye {
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 2px;
+}
+
+.al__remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.al__err {
+  background: #fde8e7;
+  color: #c0392b;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.al__hint {
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.al__hint code {
+  background: var(--pink-50);
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.al__back {
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--green-600);
+  font-weight: 600;
+}
+
+.al__back:hover {
+  text-decoration: underline;
+}
+
+.shake {
+  animation: shake 0.4s ease-in-out;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  border-top-color: #fff;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
