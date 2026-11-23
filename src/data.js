@@ -62,7 +62,7 @@ export const MENU = [
   /* ---- Menu Ricebox Ala Carte ---- */
   { id: 1, name: 'Ricebox Ayam Katsu Saus Wijen', desc: 'Ayam katsu panko, saus dan wijen, tumis jagung wortel, sambal, nasi putih.', price: 25000, cat: 'Ayam', img: '/img/menu_katsu.png', sold: 412, rating: 4.9, tag: 'Terlaris', spicy: 1 },
   { id: 2, name: 'Rice Bowl Ayam Geprek Sambal Bawang', desc: 'Ayam crispy dengan sambal bawang segar, selada, timun, nasi putih.', price: 19000, cat: 'Ayam', img: '/img/menu_geprek.png', sold: 356, rating: 4.8, tag: 'Pedas', spicy: 3 },
-  { id: 3, name: 'Rice Bowl Ayam Suwir Kemangi', desc: 'Nasi putih, ayam suwir pedas daun kemangi, selada, irisan timun.', price: 17000, cat: 'Ayam', img: '/img/menu_suwir.png', sold: 289, rating: 4.7, tag: 'Hemat', spicy: 2 },
+  { id: 3, name: 'Rice Bowl Ayam Suwir Kemangi', desc: 'Nasi putih, ayam suwir pedas daun kemangi, selada, irisan timun.', price: 12000, cat: 'Ayam', img: '/img/menu_suwir.png', sold: 289, rating: 4.7, tag: 'Hemat', spicy: 2 },
   { id: 4, name: 'Ricebox Ayam Goreng Crispy', desc: 'Ayam goreng tepung renyah, lalapan, gorengan, sambal, nasi putih.', price: 22000, cat: 'Ayam', img: '/img/menu_crispy.png', sold: 330, rating: 4.8, tag: 'Favorit', spicy: 1 },
   { id: 5, name: 'Paket Acara Rendang Komplit', desc: 'Nasi, rendang sapi, telur balado, sayur, kerupuk. Cocok untuk rapat & syukuran.', price: 32000, cat: 'Paket', img: '/img/menu_paket.png', sold: 198, rating: 4.9, tag: 'Min. 20 box', spicy: 1 },
   { id: 6, name: 'Ricebox Telur Balado', desc: 'Dua telur rebus sambal balado merah, tumis buncis, kerupuk, nasi putih.', price: 15000, cat: 'Telur', img: '/img/menu_telur.png', sold: 301, rating: 4.7, tag: 'Paling Hemat', spicy: 2 },
