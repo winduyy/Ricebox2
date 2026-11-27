@@ -27,11 +27,12 @@ function answer(raw) {
   const q = raw.toLowerCase().trim()
 
   // 1. Lacak pesanan
-  const code = q.match(/rbx-?\d{4,}/)
+  const code = q.match(/rbx-?\d{4,}(?:-?[a-z]{2})?/i)
   if (code) {
-    const k = code[0].toUpperCase().replace(/^RBX-?/, 'RBX-')
+    const rawCode = code[0].toUpperCase().replace(/^RBX-?/, 'RBX-')
+    const k = rawCode.replace(/^(RBX-\d+)([A-Z]{2})$/, '$1-$2')
     const o = getOrders().find(x => x.kode === k)
-    return o ? orderReply(o) : { text: `Maaf, pesanan dengan kode **${k}** tidak ditemukan 😕. Pastikan kodenya benar ya (contoh: RBX-123456).` }
+    return o ? orderReply(o) : { text: `Maaf, pesanan dengan kode **${k}** tidak ditemukan 😕. Pastikan kodenya benar ya (contoh: RBX-482915-QK).` }
   }
   if (has(q, 'pesanan saya', 'cek pesanan', 'lacak', 'status', 'sudah sampai', 'dimana pesanan', 'di mana pesanan', 'kapan sampai')) {
     const codes = getMyCodes()

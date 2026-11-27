@@ -1,16 +1,26 @@
-# React + Vite
+# Nyam Box — Website Pre-Order Ricebox
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplikasi web e-commerce pre-order ricebox untuk kebutuhan kantor, kampus, dan acara, dibangun dengan React 19 + Vite 8.
 
-Currently, two official plugins are available:
+## Fitur Utama
+- **Katalog & Paket Menu**: Pilihan ricebox ala carte, paket lengkap dengan minuman yang bisa dipilih per slot, kustomisasi level es & gula untuk minuman, serta pelengkap.
+- **Keranjang & Checkout**: Perhitungan otomatis diskon grosir 10% (mulai 5 box) dan gratis ongkir (di atas Rp300.000), serta konfirmasi pesanan via WhatsApp.
+- **Pesanan Saya (`#/pesanan`)**: Pelacakan status pesanan (`Pesanan Dibuat` → `Diantar` → `Selesai`) dan chat real-time antar tab dengan admin.
+- **Testimoni Dinamis**: Pengunjung dapat mengirim ulasan beserta rating bintang.
+- **Panel Admin (`/admin.html`)**: Pengelolaan status pesanan, chat pelanggan, dan ringkasan menu terlaris.
+- **Nyambot**: Asisten virtual berbasis aturan untuk rekomendasi menu dan cek kode pesanan.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Menjalankan Proyek
+```bash
+npm install
+npm run dev
+```
 
-## React Compiler
+Perintah lainnya:
+- `npm run lint` — memeriksa kode dengan ESLint
+- `npm run build` — build produksi ke folder `dist/`
+- `npm run preview` — pratinjau hasil build
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Status Penyimpanan Data
+Status: data masih localStorage, backend menyusul.
+Saat ini data pesanan, keranjang, dan testimoni disimpan di `localStorage` browser dan disinkronkan antar tab melalui event `storage`.

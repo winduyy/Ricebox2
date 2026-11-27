@@ -95,6 +95,7 @@ export const FREE_ONGKIR_MIN = 300000
 export const DISKON_MIN_BOX = 5
 export const DISKON_PERSEN = 10
 export const WA_NUMBER = '6283175825081' // nomor WhatsApp usaha
+export const BANK_INFO = 'BCA 1234567890 a.n. Nyam Box'
 
 export const rupiah = (n) => 'Rp' + Number(n || 0).toLocaleString('id-ID')
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useOrders, STATUSES, CANCELLED, ADMIN_PASSWORD, setStatus, deleteOrder, fmtDate, fmtTime, statusClass, getAdminSession } from './store'
+import { useOrders, STATUSES, CANCELLED, setStatus, deleteOrder, fmtDate, fmtTime, statusClass } from './store'
 import { rupiah } from './data'
 import Chat from './Chat'
 import { StatusTracker } from './MyOrders'
@@ -7,31 +7,10 @@ import { OrderReceipt } from './OrderReceipt'
 
 const NEXT_LABEL = { 'Pesanan Dibuat': '🛵 Antar Sekarang', 'Diantar': '🎉 Tandai Selesai' }
 
-function Login({ onOk }) {
-  const [pw, setPw] = useState('')
-  const [err, setErr] = useState(false)
-  const submit = (e) => { e.preventDefault(); if (pw === ADMIN_PASSWORD) { sessionStorage.setItem('ricebox-admin', '1'); onOk() } else setErr(true) }
-  return (
-    <section className="section page">
-      <form className="panel admin-login" onSubmit={submit}>
-        <div className="success__ic">🔐</div>
-        <h2>Login Admin</h2>
-        <p className="muted small">Password demo: <code>{ADMIN_PASSWORD}</code></p>
-        <input className="input" id="admin-password" type="password" value={pw} onChange={e => { setPw(e.target.value); setErr(false) }} placeholder="Password admin" autoFocus />
-        {err && <small className="err">Password salah</small>}
-        <button className="btn btn--primary w100" id="admin-login">Masuk</button>
-      </form>
-    </section>
-  )
-}
-
 export default function AdminDashboard() {
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem('ricebox-admin') === '1' || !!getAdminSession())
   const orders = useOrders()
   const [selected, setSelected] = useState(null)
   const [filter, setFilter] = useState('Semua')
-
-  if (!authed) return <Login onOk={() => setAuthed(true)} />
 
   const list = filter === 'Semua' ? orders : orders.filter(o => o.status === filter)
   const order = orders.find(o => o.kode === selected) || list[0]

@@ -1,4 +1,4 @@
-import { WA_NUMBER, rupiah, itemDisplayName, addonLabel } from './data'
+import { WA_NUMBER, BANK_INFO, rupiah, itemDisplayName, addonLabel } from './data'
 import { OrderReceipt } from './OrderReceipt'
 import { bayarLabel } from './store'
 
@@ -67,7 +67,7 @@ function Success({ order, onHome }) {
 
           {order.bayar === 'transfer' && (
             <div className="info">
-              🏦 Transfer ke <b>BCA 1234567890 a.n. Nyam Box</b> sebesar <b>{rupiah(order.t.total)}</b>, lalu kirim bukti transfer melalui WhatsApp.
+              🏦 Transfer ke <b>{BANK_INFO}</b> sebesar <b>{rupiah(order.t.total)}</b>, lalu kirim bukti transfer melalui WhatsApp.
             </div>
           )}
           {order.bayar === 'qris' && (

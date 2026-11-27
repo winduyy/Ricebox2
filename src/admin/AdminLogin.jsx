@@ -67,7 +67,6 @@ export default function AdminLogin({ onSuccess }) {
             {loading ? <span className="spinner" /> : 'Masuk ke Dashboard →'}
           </button>
 
-          <div className="al__hint">Akun demo: <code>admin</code> / <code>admin123</code></div>
           <a href="/" className="al__back" id="admin-ke-toko">← Kembali ke toko</a>
         </form>
       </section>

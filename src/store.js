@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 /*
  * "Database" sederhana berbasis localStorage.
  * Sinkron real-time antar tab browser (tab pelanggan & tab admin)
- * melalui event `storage`. Untuk produksi, ganti dengan backend (mis. Firebase/Supabase).
+ * melalui event `storage`. Untuk produksi, ganti dengan backend (mis. REST API / database).
  */
 const KEY = 'ricebox-orders'
 const MY_KEY = 'ricebox-my-orders'
@@ -48,6 +48,13 @@ export const getMyCodes = () => JSON.parse(localStorage.getItem(MY_KEY) || '[]')
 
 const now = () => new Date().toISOString()
 const msg = (from, text) => ({ id: Math.random().toString(36).slice(2), from, text, at: now() })
+
+export function makeOrderCode() {
+  const num = String(Date.now()).slice(-6)
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+  const pick = () => chars[Math.floor(Math.random() * chars.length)]
+  return `RBX-${num}-${pick()}${pick()}`
+}
 
 export function createOrder(data) {
   const order = {

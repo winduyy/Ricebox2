@@ -7,13 +7,11 @@ export default function AdminApp() {
   const [session, setSession] = useState(getAdminSession)
 
   const handleSuccess = () => {
-    sessionStorage.setItem('ricebox-admin', '1')
     setSession(getAdminSession())
   }
 
   const handleLogout = () => {
     adminLogout()
-    sessionStorage.removeItem('ricebox-admin')
     setSession(null)
   }
 

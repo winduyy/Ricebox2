@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Modul Penyimpanan & Layanan Testimoni Ricebox.
  * Saat ini menggunakan localStorage dan event bus browser agar reaktif dan sinkron antar-tab.
  * Struktur data dirancang bersih dan modular sehingga lapisan ini dapat diganti
- * dengan REST API / backend database (Supabase, Firebase, Node.js) tanpa mengubah UI.
+ * dengan REST API / backend database tanpa mengubah UI.
  */
 
 const KEY = 'ricebox-testimonials'

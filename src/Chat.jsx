@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { sendMessage, markRead, fmtTime } from './store'
 
 const QUICK = {
-  customer: ['Apakah pesanan saya sudah dikonfirmasi?', 'Bisa ganti jam antar?', 'Sambalnya tolong dipisah ya', 'Sudah transfer, mohon dicek 🙏'],
-  admin: ['Pesanan Anda sudah kami konfirmasi ✅', 'Pesanan sedang dimasak 🍳', 'Kurir sedang menuju lokasi 🛵', 'Pembayaran sudah kami terima, terima kasih!'],
+  customer: ['Pesanan saya sudah sampai mana?', 'Bisa ganti jam antar?', 'Sambalnya tolong dipisah ya', 'Sudah transfer, mohon dicek 🙏'],
+  admin: ['Pesanan Anda sudah dibuat & sedang disiapkan 🧾', 'Kurir sedang menuju lokasi Anda 🛵', 'Pesanan sudah selesai, selamat makan! 🎉', 'Pembayaran sudah kami terima, terima kasih!'],
 }
 
 export default function Chat({ order, me, title }) {

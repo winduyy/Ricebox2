@@ -4,9 +4,9 @@ import './orders.css'
 import Success from './Success'
 import { MENU, CATEGORIES, ADDONS, ONGKIR, FREE_ONGKIR_MIN, DISKON_MIN_BOX, DISKON_PERSEN, rupiah, WA_NUMBER, itemDisplayName, itemSubLabel } from './data'
 import { useTestimonials, addTestimonial, calcRatingSummary, fmtTestiDate } from './testimonials'
-import AdminDashboard from './AdminDashboard'
+import MyOrders from './MyOrders'
 import Chatbot from './Chatbot'
-import { createOrder, useOrders, getMyCodes } from './store'
+import { createOrder, useOrders, getMyCodes, makeOrderCode } from './store'
 
 const tomorrow = () => {
   const d = new Date(); d.setDate(d.getDate() + 1)
@@ -69,6 +69,7 @@ function Navbar({ count, onCart, go, page }) {
           {link('katalog', 'Katalog', 'nav-katalog')}
           {link('cara-pesan', 'Cara Pesan', 'nav-cara')}
           {link('testimoni', 'Testimoni', 'nav-testi')}
+          {link('pesanan', '📦 Pesanan Saya', 'nav-pesanan')}
           <button className="btn-cart" onClick={onCart} id="nav-keranjang">
             🛒 Keranjang <span key={count} className="badge pop">{count}</span>
           </button>
@@ -707,7 +708,7 @@ function Checkout({ cart, onBack, onDone }) {
     if (!f.alamat.trim()) er.alamat = 'Alamat wajib diisi'
     setErr(er)
     if (Object.keys(er).length) return
-    onDone({ ...f, kode: 'RBX-' + Date.now().toString().slice(-6), items: cart, t })
+    onDone({ ...f, kode: makeOrderCode(), items: cart, t })
   }
 
   const F = ({ k, label, children, full }) => (
@@ -1068,8 +1069,13 @@ function Footer({ go }) {
 }
 
 /* ---------------- App ---------------- */
-const ROUTES = ['home', 'katalog', 'cara-pesan', 'testimoni', 'checkout', 'success', 'admin']
+const ROUTES = ['home', 'katalog', 'cara-pesan', 'testimoni', 'pesanan', 'checkout', 'success', 'admin']
 const getRoute = () => { const r = location.hash.replace(/^#\/?/, ''); return ROUTES.includes(r) ? r : 'home' }
+
+function AdminRedirect() {
+  useEffect(() => { window.location.replace('/admin.html') }, [])
+  return null
+}
 
 export default function App() {
   const [cart, setCart] = useState(() => JSON.parse(localStorage.getItem('ricebox-cart') || '[]'))
@@ -1089,7 +1095,7 @@ export default function App() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2200); return () => clearTimeout(t) }, [toast])
   useEffect(() => { document.body.style.overflow = pick || drawer ? 'hidden' : '' }, [pick, drawer])
   useEffect(() => {
-    const titles = { home: 'Beranda', katalog: 'Katalog', 'cara-pesan': 'Cara Pesan', testimoni: 'Testimoni', checkout: 'Checkout', success: 'Pesanan Berhasil', admin: 'Admin' }
+    const titles = { home: 'Beranda', katalog: 'Katalog', 'cara-pesan': 'Cara Pesan', testimoni: 'Testimoni', pesanan: 'Pesanan Saya', checkout: 'Checkout', success: 'Pesanan Berhasil', admin: 'Admin' }
     document.title = `${titles[page] || 'Nyam Box'} — Nyam Box`
   }, [page])
 
@@ -1109,9 +1115,10 @@ export default function App() {
         {page === 'katalog' && <Katalog onPick={setPick} onQuick={quick} />}
         {page === 'cara-pesan' && <CaraPesan />}
         {page === 'testimoni' && <Testimoni />}
+        {page === 'pesanan' && <MyOrders initial={lastKode} onShop={() => go('katalog')} />}
         {page === 'checkout' && <Checkout cart={cart} onBack={() => go('katalog')} onDone={(o) => { createOrder(o); setLastKode(o.kode); setCart([]); go('success') }} />}
         {page === 'success' && (order ? <Success order={order} onHome={() => go('home')} /> : <Hero />)}
-        {page === 'admin' && <AdminDashboard />}
+        {page === 'admin' && <AdminRedirect />}
       </main>
       <Footer go={go} />
       {pick && <DetailModal item={pick} onClose={() => setPick(null)} onAdd={add} />}
