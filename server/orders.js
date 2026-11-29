@@ -20,14 +20,14 @@ export function normalizeWA(raw) {
   return digits
 }
 
-export function makeUniqueOrderCode(db) {
+export async function makeUniqueOrderCode(db) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
   const pick = () => chars[crypto.randomInt(0, chars.length)]
-  const checkStmt = db.prepare('SELECT 1 FROM orders WHERE kode = ?')
   for (let i = 0; i < 10; i++) {
     const num = String(Date.now()).slice(-6)
     const kode = `RBX-${num}-${pick()}${pick()}`
-    if (!checkStmt.get(kode)) return kode
+    const exists = await db.get('SELECT 1 FROM orders WHERE kode = ?', kode)
+    if (!exists) return kode
   }
   // Fallback dengan angka acak jika terjadi tabrakan berulang dalam 1ms
   const rand6 = String(crypto.randomInt(100000, 999999))
@@ -61,24 +61,24 @@ export function formatOrderRow(row, chat = []) {
   }
 }
 
-export function getOrderWithChat(db, kode) {
-  const row = db.prepare('SELECT * FROM orders WHERE kode = ?').get(kode)
+export async function getOrderWithChat(db, kode) {
+  const row = await db.get('SELECT * FROM orders WHERE kode = ?', kode)
   if (!row) return null
-  const msgs = db
-    .prepare('SELECT id, from_role AS "from", text, at FROM messages WHERE kode = ? ORDER BY at ASC')
-    .all(kode)
+  const msgs = await db.all(
+    'SELECT id, from_role AS "from", text, at FROM messages WHERE kode = ? ORDER BY at ASC',
+    kode
+  )
   return formatOrderRow(row, msgs)
 }
 
-export function attachChatsToRows(db, rows) {
+export async function attachChatsToRows(db, rows) {
   if (!rows.length) return []
   const kodes = rows.map((r) => r.kode)
   const placeholders = kodes.map(() => '?').join(',')
-  const allMsgs = db
-    .prepare(
-      `SELECT id, kode, from_role AS "from", text, at FROM messages WHERE kode IN (${placeholders}) ORDER BY at ASC`
-    )
-    .all(...kodes)
+  const allMsgs = await db.all(
+    `SELECT id, kode, from_role AS "from", text, at FROM messages WHERE kode IN (${placeholders}) ORDER BY at ASC`,
+    ...kodes
+  )
 
   const byKode = new Map()
   for (const m of allMsgs) {

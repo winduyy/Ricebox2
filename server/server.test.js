@@ -31,13 +31,12 @@ describe('Nyam Box Backend API', () => {
   let adminCookie
 
   before(async () => {
-    db = openDatabase(':memory:')
-    createAdmin(db, 'superadmin', 'RahasiaKuat123!')
+    db = await openDatabase(':memory:')
+    await createAdmin(db, 'superadmin', 'RahasiaKuat123!')
     const app = createApp(db, {
       nodeEnv: 'test',
-      cookieSecure: false,
+      cookieSecure: true,
       disableLoginDelay: true,
-      generalRateLimit: 1000,
       createRateLimit: 100,
       loginRateLimit: 5,
       claimRateLimit: 5,
@@ -188,8 +187,9 @@ describe('Nyam Box Backend API', () => {
     // lalu verifikasi cookie bekerja lewat endpoint admin!
     const { randomToken, sha256, ADMIN_COOKIE_NAME } = await import('./auth.js')
     const sid = randomToken(32)
-    const adminRow = db.prepare('SELECT id FROM admins WHERE username = ?').get('superadmin')
-    db.prepare('INSERT INTO admin_sessions (id_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+    const adminRow = await db.get('SELECT id FROM admins WHERE username = ?', 'superadmin')
+    await db.run(
+      'INSERT INTO admin_sessions (id_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
       sha256(sid),
       adminRow.id,
       new Date(Date.now() + 86_400_000).toISOString(),
@@ -258,42 +258,84 @@ describe('Nyam Box Backend API', () => {
     assert.ok(activeList.orders.some((o) => o.kode === 'RBX-999111'))
   })
 
-  it('SSE mengirim event order:upsert setelah pesanan dibuat', async () => {
-    const ac = new AbortController()
-    const streamRes = await fetch(`${baseUrl}/api/stream`, {
+  it('GET /api/changes mengembalikan pesanan baru, /api/tidak-ada mengembalikan 404 JSON, dan rate limit bertahan lintas instance', async () => {
+    const cursorRes = await fetch(`${baseUrl}/api/changes`, {
       headers: { Cookie: adminCookie },
-      signal: ac.signal,
     })
-    assert.equal(streamRes.status, 200)
+    assert.equal(cursorRes.status, 200)
+    const { cursor } = await cursorRes.json()
+    assert.ok(cursor)
 
-    const reader = streamRes.body.getReader()
-    const decoder = new TextDecoder()
-
-    // Buat pesanan baru sambil stream terbuka
-    const createPromise = fetch(`${baseUrl}/api/orders`, {
+    // Buat pesanan baru setelah cursor
+    const createRes = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(validOrderPayload({ nama: 'SSE Tester' })),
+      body: JSON.stringify(validOrderPayload({ nama: 'Polling Tester' })),
     })
+    assert.equal(createRes.status, 201)
 
-    let received = ''
-    const timeout = setTimeout(() => ac.abort(), 3000)
+    const changesRes = await fetch(`${baseUrl}/api/changes?since=${encodeURIComponent(cursor)}`, {
+      headers: { Cookie: adminCookie },
+    })
+    assert.equal(changesRes.status, 200)
+    const changesBody = await changesRes.json()
+    assert.ok(changesBody.orders.some((o) => o.nama === 'Polling Tester'))
+
+    // Path API tidak ada -> 404 JSON
+    const notFoundRes = await fetch(`${baseUrl}/api/tidak-ada`)
+    assert.equal(notFoundRes.status, 404)
+    assert.match(notFoundRes.headers.get('content-type') || '', /application\/json/)
+    const notFoundBody = await notFoundRes.json()
+    assert.ok(notFoundBody.error)
+
+    // Simulasikan instance Express baru (cold start baru) dengan DB yang sama:
+    // rate limit login IP 127.0.0.1 dari tes sebelumnya masih tercatat di tabel rate_limits
+    const app2 = createApp(db, {
+      nodeEnv: 'test',
+      cookieSecure: true,
+      disableLoginDelay: true,
+      loginRateLimit: 5,
+    })
+    const server2 = await new Promise((resolve) => {
+      const s = app2.listen(0, '127.0.0.1', () => resolve(s))
+    })
     try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        received += decoder.decode(value, { stream: true })
-        if (received.includes('event: order:upsert') && received.includes('SSE Tester')) {
-          break
-        }
+      const addr2 = server2.address()
+      const res2 = await fetch(`http://127.0.0.1:${addr2.port}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'superadmin', password: 'RahasiaKuat123!' }),
+      })
+      assert.equal(res2.status, 429)
+
+      // Login dari IP berbeda (via trustProxy + X-Forwarded-For) berhasil dan mengembalikan cookie Secure & HttpOnly
+      const app3 = createApp(db, {
+        nodeEnv: 'test',
+        cookieSecure: true,
+        trustProxy: 1,
+        disableLoginDelay: true,
+        loginRateLimit: 5,
+      })
+      const server3 = await new Promise((resolve) => {
+        const s = app3.listen(0, '127.0.0.1', () => resolve(s))
+      })
+      try {
+        const addr3 = server3.address()
+        const okLogin = await fetch(`http://127.0.0.1:${addr3.port}/api/admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.99' },
+          body: JSON.stringify({ username: 'superadmin', password: 'RahasiaKuat123!' }),
+        })
+        assert.equal(okLogin.status, 200)
+        const setCookie = okLogin.headers.get('set-cookie') || ''
+        assert.match(setCookie, /HttpOnly/i)
+        assert.match(setCookie, /Secure/i)
+        assert.match(setCookie, /SameSite=Lax/i)
+      } finally {
+        await new Promise((resolve) => server3.close(resolve))
       }
     } finally {
-      clearTimeout(timeout)
-      ac.abort()
+      await new Promise((resolve) => server2.close(resolve))
     }
-
-    await createPromise
-    assert.ok(received.includes('event: order:upsert'))
-    assert.ok(received.includes('SSE Tester'))
   })
 })

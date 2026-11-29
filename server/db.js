@@ -1,12 +1,12 @@
-import Database from 'better-sqlite3'
+import { createClient } from '@libsql/client'
 import fs from 'node:fs'
 import path from 'node:path'
 
 const MIGRATIONS = [
   {
     version: 1,
-    up(db) {
-      db.exec(`
+    async up(db) {
+      await db.exec(`
         CREATE TABLE IF NOT EXISTS orders (
           kode TEXT PRIMARY KEY,
           nama TEXT NOT NULL,
@@ -73,71 +73,151 @@ const MIGRATIONS = [
   },
   {
     version: 2,
-    up(db) {
-      db.exec(`
+    async up(db) {
+      await db.exec(`
         CREATE INDEX IF NOT EXISTS idx_orders_created_at_status ON orders(created_at, status);
+        CREATE INDEX IF NOT EXISTS idx_orders_updated_at ON orders(updated_at);
+        CREATE INDEX IF NOT EXISTS idx_messages_at ON messages(at);
+
+        CREATE TABLE IF NOT EXISTS rate_limits (
+          key TEXT PRIMARY KEY,
+          window_start INTEGER NOT NULL,
+          count INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS audit_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          actor TEXT NOT NULL,
+          action TEXT NOT NULL,
+          target TEXT DEFAULT '',
+          detail_json TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at);
       `)
     },
   },
 ]
 
-export function openDatabase(dbPath = process.env.DB_PATH || './data/ricebox.db') {
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+function normalizeParams(args) {
+  if (args.length === 1 && Array.isArray(args[0])) return args[0]
+  return args
+}
+
+function normalizeUrl(rawUrl) {
+  if (!rawUrl || rawUrl === ':memory:') return ':memory:'
+  if (/^(libsql|https?|wss?|file):/i.test(rawUrl)) return rawUrl
+  const abs = path.resolve(rawUrl)
+  fs.mkdirSync(path.dirname(abs), { recursive: true })
+  return `file:${abs.replace(/\\/g, '/')}`
+}
+
+function wrapExecutor(execObj) {
+  return {
+    async get(sql, ...args) {
+      const res = await execObj.execute({ sql, args: normalizeParams(args) })
+      return res.rows[0] ?? null
+    },
+    async all(sql, ...args) {
+      const res = await execObj.execute({ sql, args: normalizeParams(args) })
+      return res.rows
+    },
+    async run(sql, ...args) {
+      const res = await execObj.execute({ sql, args: normalizeParams(args) })
+      return {
+        changes: Number(res.rowsAffected ?? 0),
+        lastInsertRowid: res.lastInsertRowid !== undefined ? Number(res.lastInsertRowid) : null,
+      }
+    },
+  }
+}
+
+export function createDatabaseClient(options = {}) {
+  const rawUrl = options.url ?? process.env.TURSO_DATABASE_URL ?? process.env.DB_PATH ?? 'file:data/ricebox.db'
+  if (process.env.VERCEL && !options.url && !process.env.TURSO_DATABASE_URL) {
+    throw new Error('TURSO_DATABASE_URL wajib disetel di Environment Variables Vercel.')
   }
 
-  const db = new Database(dbPath)
-  db.pragma('journal_mode = WAL')
-  db.pragma('foreign_keys = ON')
+  const url = normalizeUrl(rawUrl)
+  if (url.startsWith('file:')) {
+    const filePath = url.slice(5)
+    if (filePath && filePath !== ':memory:') {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    }
+  }
 
-  db.exec(`
+  const authToken = options.authToken ?? process.env.TURSO_AUTH_TOKEN ?? undefined
+  const client = createClient(authToken ? { url, authToken } : { url })
+  const base = wrapExecutor(client)
+
+  return {
+    client,
+    url,
+    ...base,
+    async exec(sql) {
+      await client.executeMultiple(sql)
+    },
+    async batch(statements) {
+      return client.batch(statements, 'write')
+    },
+    async transaction(fn) {
+      const tx = await client.transaction('write')
+      try {
+        const result = await fn(wrapExecutor(tx))
+        await tx.commit()
+        return result
+      } catch (err) {
+        try {
+          await tx.rollback()
+        } catch {
+          // abaikan error rollback jika transaksi sudah tertutup
+        }
+        throw err
+      } finally {
+        tx.close()
+      }
+    },
+    close() {
+      client.close()
+    },
+  }
+}
+
+export async function ensureSchema(db) {
+  if (db.url !== ':memory:') {
+    try {
+      await db.exec('PRAGMA foreign_keys = ON;')
+    } catch {
+      // beberapa mode remote tidak memerlukan pragma ini
+    }
+  }
+
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS schema_version (
       version INTEGER PRIMARY KEY,
       applied_at TEXT NOT NULL
     );
   `)
 
-  const row = db.prepare('SELECT MAX(version) AS v FROM schema_version').get()
-  const currentVersion = row?.v || 0
+  const row = await db.get('SELECT MAX(version) AS v FROM schema_version')
+  const currentVersion = Number(row?.v || 0)
 
   for (const m of MIGRATIONS) {
     if (m.version > currentVersion) {
-      db.transaction(() => {
-        m.up(db)
-        db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(
-          m.version,
-          new Date().toISOString()
-        )
-      })()
+      await m.up(db)
+      await db.run(
+        'INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (?, ?)',
+        m.version,
+        new Date().toISOString()
+      )
     }
   }
-
-  return db
 }
 
-export async function backupDatabase(db, backupDir = './data/backups') {
-  fs.mkdirSync(backupDir, { recursive: true })
-  const d = new Date()
-  const pad = (n) => String(n).padStart(2, '0')
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
-  const target = path.join(backupDir, `ricebox-${stamp}.db`)
-
-  await db.backup(target)
-
-  // Simpan hanya 14 backup terbaru
-  const files = fs
-    .readdirSync(backupDir)
-    .filter((f) => f.startsWith('ricebox-') && f.endsWith('.db'))
-    .sort()
-    .reverse()
-
-  for (const old of files.slice(14)) {
-    try {
-      fs.unlinkSync(path.join(backupDir, old))
-    } catch {
-      // abaikan jika gagal hapus file lama
-    }
-  }
-
-  return target
+export async function openDatabase(dbPathOrOptions) {
+  const opts = typeof dbPathOrOptions === 'string' ? { url: dbPathOrOptions } : (dbPathOrOptions || {})
+  const db = createDatabaseClient(opts)
+  await ensureSchema(db)
+  return db
 }

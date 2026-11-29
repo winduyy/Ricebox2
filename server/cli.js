@@ -11,14 +11,14 @@ if (!cmd || !username || !password || !['add', 'passwd'].includes(cmd)) {
   process.exit(1)
 }
 
-const db = openDatabase()
+const db = await openDatabase()
 
 try {
   if (cmd === 'add') {
-    const user = createAdmin(db, username, password)
+    const user = await createAdmin(db, username, password)
     console.log(`Admin "${user}" berhasil ditambahkan.`)
   } else {
-    const user = updateAdminPassword(db, username, password)
+    const user = await updateAdminPassword(db, username, password)
     console.log(`Password admin "${user}" berhasil diperbarui.`)
   }
 } catch (err) {

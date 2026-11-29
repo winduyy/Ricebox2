@@ -341,7 +341,7 @@ export async function fetchSummaryStats() {
   return api.get('/api/admin/stats/summary')
 }
 
-/* ───────── Hook useOrders (SSE + Fallback Polling + Offline Banner) ───────── */
+/* ───────── Hook useOrders (Polling Ringan /api/changes + Page Visibility + Backoff) ───────── */
 
 export function useOrders(opts = {}) {
   const { isAdmin = false, archived = false } = opts
@@ -361,15 +361,17 @@ export function useOrders(opts = {}) {
           setOrders([])
           setLoading(false)
           setError(null)
-          return
+          return null
         }
         data = await api.get('/api/orders/mine', { headers: { 'X-Order-Tokens': hdr } })
       }
       cachedOrders = data.orders || []
       setOrders(cachedOrders)
       setError(null)
+      return data.cursor || new Date().toISOString()
     } catch (err) {
       setError(err.message || 'Koneksi terputus, mencoba lagi…')
+      return null
     } finally {
       setLoading(false)
     }
@@ -380,117 +382,94 @@ export function useOrders(opts = {}) {
     storeListeners.add(sync)
 
     let stopped = false
-    let es = null
-    let reconnectTimer = null
     let pollTimer = null
-    let backoffMs = 2000
+    let cursor = null
+    let backoffMs = 0
 
-    const startPolling = () => {
-      if (pollTimer || stopped) return
-      pollTimer = setInterval(() => {
-        if (!stopped) fetchOrders()
-      }, 5000)
+    const getBaseInterval = () =>
+      typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 15_000 : 4_000
+
+    const scheduleNext = (delayMs) => {
+      if (stopped) return
+      if (pollTimer) clearTimeout(pollTimer)
+      pollTimer = setTimeout(runPoll, delayMs)
     }
 
-    const stopPolling = () => {
-      if (pollTimer) {
-        clearInterval(pollTimer)
-        pollTimer = null
-      }
-    }
-
-    const connectSSE = async () => {
+    const runPoll = async () => {
       if (stopped) return
       try {
-        let streamUrl = '/api/stream'
+        if (!cursor) {
+          cursor = await fetchOrders()
+          backoffMs = 0
+          scheduleNext(getBaseInterval())
+          return
+        }
+
+        const headers = {}
         if (!isAdmin) {
-          const tokens = getMyOrderTokens().filter((x) => x.kode && x.token)
-          if (!tokens.length) return // belum ada pesanan di perangkat ini
-          const { ticket } = await api.post('/api/orders/stream-ticket', { tokens })
-          streamUrl = `/api/stream?ticket=${encodeURIComponent(ticket)}`
+          const hdr = buildTokensHeader()
+          if (!hdr) {
+            scheduleNext(getBaseInterval())
+            return
+          }
+          headers['X-Order-Tokens'] = hdr
         }
 
+        const res = await api.get(`/api/changes?since=${encodeURIComponent(cursor)}`, { headers })
         if (stopped) return
-        es = new EventSource(streamUrl)
+        if (res.cursor) cursor = res.cursor
+        setError(null)
+        backoffMs = 0
 
-        es.onopen = () => {
-          backoffMs = 2000
-          setError(null)
-          stopPolling()
-        }
-
-        es.addEventListener('order:upsert', (ev) => {
-          try {
-            const ord = JSON.parse(ev.data)
-            if (isAdmin && archived && !ord.deletedAt) return
-            if (!archived && ord.deletedAt) {
+        if (Array.isArray(res.orders) && res.orders.length > 0) {
+          for (const ord of res.orders) {
+            if (isAdmin && archived) {
+              if (ord.deletedAt) upsertCachedOrder(ord)
+              else removeFromCache(ord.kode)
+            } else if (ord.deletedAt) {
               removeFromCache(ord.kode)
-              notifyOrderStream('order:upsert', ord)
-              return
+            } else {
+              upsertCachedOrder(ord)
             }
-            upsertCachedOrder(ord)
             notifyOrderStream('order:upsert', ord)
-          } catch {
-            // abaikan payload rusak
           }
-        })
-
-        es.addEventListener('message:new', (ev) => {
-          try {
-            const { kode, message } = JSON.parse(ev.data)
-            if (kode && message) appendMessageToCache(kode, message)
-          } catch {
-            // abaikan
-          }
-        })
-
-        es.addEventListener('order:archived', (ev) => {
-          try {
-            const { kode } = JSON.parse(ev.data)
-            if (!archived && kode) removeFromCache(kode)
-            if (isAdmin && archived) fetchOrders()
-            notifyOrderStream('order:archived', { kode })
-          } catch {
-            // abaikan
-          }
-        })
-
-        es.onerror = () => {
-          if (es) {
-            es.close()
-            es = null
-          }
-          if (stopped) return
-          setError('Koneksi terputus, mencoba lagi…')
-          startPolling()
-          reconnectTimer = setTimeout(() => {
-            backoffMs = Math.min(30_000, backoffMs * 2)
-            connectSSE()
-          }, backoffMs)
         }
+        scheduleNext(getBaseInterval())
       } catch {
-        if (!stopped) {
-          startPolling()
-          reconnectTimer = setTimeout(() => {
-            backoffMs = Math.min(30_000, backoffMs * 2)
-            connectSSE()
-          }, backoffMs)
-        }
+        if (stopped) return
+        setError('Koneksi terputus, mencoba lagi…')
+        backoffMs = backoffMs ? Math.min(30_000, backoffMs * 2) : 4_000
+        scheduleNext(backoffMs)
       }
+    }
+
+    const onVisibilityChange = () => {
+      if (stopped) return
+      if (document.visibilityState === 'visible') {
+        backoffMs = 0
+        scheduleNext(0)
+      }
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
     }
 
     Promise.resolve()
       .then(() => fetchOrders())
-      .then(() => {
-        if (!stopped) connectSSE()
+      .then((initialCursor) => {
+        if (stopped) return
+        cursor = initialCursor
+        scheduleNext(getBaseInterval())
       })
 
     return () => {
       stopped = true
       storeListeners.delete(sync)
-      if (es) es.close()
-      if (reconnectTimer) clearTimeout(reconnectTimer)
-      stopPolling()
+      if (pollTimer) clearTimeout(pollTimer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     }
   }, [fetchOrders, isAdmin, archived])
 

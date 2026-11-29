@@ -122,7 +122,7 @@ function calcPctChange(current, previous) {
 /**
  * Agregasi penjualan per minggu atau per bulan langsung dari SQLite (zona waktu WIB).
  */
-export function getSalesStats(db, options = {}) {
+export async function getSalesStats(db, options = {}) {
   const mode = options.mode === 'month' ? 'month' : 'week'
   const metric = options.metric === 'count' ? 'count' : 'omzet'
   const maxPeriods = mode === 'month' ? 24 : 26
@@ -150,9 +150,8 @@ export function getSalesStats(db, options = {}) {
     where.push('deleted_at IS NULL')
   }
 
-  const rows = db
-    .prepare(
-      `
+  const rows = await db.all(
+    `
       SELECT
         ${bucketExpr} AS bucket_key,
         COALESCE(SUM(CAST(COALESCE(json_extract(totals_json, '$.total'), 0) AS INTEGER)), 0) AS omzet,
@@ -161,9 +160,11 @@ export function getSalesStats(db, options = {}) {
       FROM orders
       WHERE ${where.join(' AND ')}
       GROUP BY bucket_key
-    `
-    )
-    .all(CANCELLED, rangeStartWib, rangeEndWib)
+    `,
+    CANCELLED,
+    rangeStartWib,
+    rangeEndWib
+  )
 
   const byKey = new Map(rows.map((r) => [r.bucket_key, r]))
 
@@ -221,7 +222,7 @@ export function getSalesStats(db, options = {}) {
 /**
  * Ringkasan statistik penjualan: hari ini, minggu ini, bulan ini, pesanan aktif, dan rata-rata nilai pesanan.
  */
-export function getSummaryStats(db, nowInput = new Date()) {
+export async function getSummaryStats(db, nowInput = new Date()) {
   const now = toDateObj(nowInput)
   const p = toWibParts(now)
 
@@ -244,9 +245,8 @@ export function getSummaryStats(db, nowInput = new Date()) {
   const totalExpr = "CAST(COALESCE(json_extract(totals_json, '$.total'), 0) AS INTEGER)"
   const boxesExpr = "CAST(COALESCE(json_extract(totals_json, '$.boxes'), 0) AS INTEGER)"
 
-  const row = db
-    .prepare(
-      `
+  const row = await db.get(
+    `
       SELECT
         COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS today_omzet,
         COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS today_count,
@@ -265,21 +265,19 @@ export function getSummaryStats(db, nowInput = new Date()) {
         COALESCE(SUM(CASE WHEN status IN ('Pesanan Dibuat', 'Diantar') THEN 1 ELSE 0 END), 0) AS active_orders
       FROM orders
       WHERE deleted_at IS NULL
-    `
-    )
-    .get(
-      CANCELLED, todayStart, todayEnd,
-      CANCELLED, todayStart, todayEnd,
-      CANCELLED, todayStart, todayEnd,
-      CANCELLED, wkStart, wkEnd,
-      CANCELLED, wkStart, wkEnd,
-      CANCELLED, wkStart, wkEnd,
-      CANCELLED, moStart, moEnd,
-      CANCELLED, moStart, moEnd,
-      CANCELLED, moStart, moEnd,
-      CANCELLED,
-      CANCELLED
-    )
+    `,
+    CANCELLED, todayStart, todayEnd,
+    CANCELLED, todayStart, todayEnd,
+    CANCELLED, todayStart, todayEnd,
+    CANCELLED, wkStart, wkEnd,
+    CANCELLED, wkStart, wkEnd,
+    CANCELLED, wkStart, wkEnd,
+    CANCELLED, moStart, moEnd,
+    CANCELLED, moStart, moEnd,
+    CANCELLED, moStart, moEnd,
+    CANCELLED,
+    CANCELLED
+  )
 
   const totalOrders = Number(row?.total_count || 0)
   const totalOmzet = Number(row?.total_omzet || 0)

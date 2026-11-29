@@ -5,7 +5,6 @@ import express from 'express'
 import helmet from 'helmet'
 import compression from 'compression'
 import cookieParser from 'cookie-parser'
-import rateLimit from 'express-rate-limit'
 import { z } from 'zod'
 import { STATUSES, STATUS_INFO, CANCELLED, calcTotals } from '../shared/pricing.js'
 import {
@@ -24,7 +23,7 @@ import {
   attachChatsToRows,
   ordersToCSV,
 } from './orders.js'
-import { createSseHub } from './sse.js'
+import { createDbRateLimiter } from './rateLimit.js'
 import { getSalesStats, getSummaryStats } from './stats.js'
 
 const ALL_STATUSES = [...STATUSES, CANCELLED]
@@ -92,17 +91,6 @@ const statusSchema = z.object({
   status: z.enum([STATUSES[0], STATUSES[1], STATUSES[2], CANCELLED]),
 })
 
-const streamTicketSchema = z.object({
-  tokens: z
-    .array(
-      z.object({
-        kode: z.string().min(1).max(40),
-        token: z.string().min(1).max(200),
-      })
-    )
-    .max(50),
-})
-
 const salesStatsQuerySchema = z
   .object({
     mode: z.enum(['week', 'month']).default('week'),
@@ -139,11 +127,26 @@ function parseTokenPairs(headerVal) {
     .filter((p) => p && p.kode && p.token)
 }
 
+async function logAudit(db, actor, action, target = '', detail = null) {
+  try {
+    await db.run(
+      'INSERT INTO audit_log (actor, action, target, detail_json, created_at) VALUES (?, ?, ?, ?, ?)',
+      actor,
+      action,
+      target,
+      detail ? JSON.stringify(detail) : null,
+      new Date().toISOString()
+    )
+  } catch {
+    // jangan gagalkan request utama hanya karena audit log
+  }
+}
+
 export function createApp(db, options = {}) {
   const app = express()
-  const sse = createSseHub()
 
-  const trustProxy = options.trustProxy ?? Number(process.env.TRUST_PROXY || 0)
+  const defaultTrustProxy = process.env.VERCEL ? 1 : 0
+  const trustProxy = options.trustProxy ?? Number(process.env.TRUST_PROXY || defaultTrustProxy)
   if (trustProxy) app.set('trust proxy', trustProxy)
 
   const isProd = (options.nodeEnv ?? process.env.NODE_ENV) === 'production'
@@ -164,91 +167,91 @@ export function createApp(db, options = {}) {
     })
   )
 
-  app.use(
-    compression({
-      filter: (req, res) => {
-        if (req.path === '/api/stream') return false
-        return compression.filter(req, res)
-      },
-    })
-  )
-
+  app.use(compression())
   app.use(cookieParser())
   app.use(express.json({ limit: '100kb' }))
 
-  // Matikan cache untuk semua endpoint /api
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store')
     next()
   })
 
-  // Rate limiters
-  const generalLimiter = rateLimit({
-    windowMs: 60_000,
-    limit: options.generalRateLimit ?? 120,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: { error: 'Terlalu banyak permintaan. Coba sebentar lagi.' },
-  })
-  app.use('/api', generalLimiter)
-
-  const loginLimiter = rateLimit({
+  // Rate limiters berbasis database (aman lintas instance serverless)
+  const loginLimiter = createDbRateLimiter(db, {
+    prefix: 'login',
     windowMs: 60_000,
     limit: options.loginRateLimit ?? 5,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: { error: 'Terlalu banyak percobaan login. Tunggu 1 menit.' },
+    message: 'Terlalu banyak percobaan login. Tunggu 1 menit.',
   })
 
-  const claimLimiter = rateLimit({
+  const claimLimiter = createDbRateLimiter(db, {
+    prefix: 'claim',
     windowMs: 60_000,
     limit: options.claimRateLimit ?? 5,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: { error: 'Terlalu banyak percobaan pencarian. Tunggu 1 menit.' },
+    message: 'Terlalu banyak percobaan pencarian. Tunggu 1 menit.',
   })
 
-  const createLimiter = rateLimit({
+  const createLimiter = createDbRateLimiter(db, {
+    prefix: 'create',
     windowMs: 60 * 60_000,
     limit: options.createRateLimit ?? 10,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: { error: 'Batas pembuatan pesanan per jam tercapai. Coba lagi nanti.' },
+    message: 'Batas pembuatan pesanan per jam tercapai. Coba lagi nanti.',
   })
 
-  // Progressive delay map untuk login gagal
   const loginFailures = new Map()
 
-  function requireAdmin(req, res, next) {
+  async function requireAdmin(req, res, next) {
     const sid = req.cookies?.[ADMIN_COOKIE_NAME]
-    const admin = verifyAdminSession(db, sid)
+    const admin = await verifyAdminSession(db, sid)
     if (!admin) return res.status(401).json({ error: 'Sesi admin tidak valid atau sudah berakhir.' })
     req.admin = admin
     next()
   }
 
-  function requireCustomerOrder(req, res, next) {
+  async function requireCustomerOrder(req, res, next) {
     const kode = String(req.params.kode || '').trim().toUpperCase()
     const token = req.get('X-Order-Token')
     if (!token) return res.status(401).json({ error: 'Token pesanan diperlukan.' })
-    if (!verifyCustomerToken(db, kode, token)) {
+    if (!(await verifyCustomerToken(db, kode, token))) {
       return res.status(403).json({ error: 'Akses ke pesanan ini ditolak.' })
     }
-    const order = db.prepare('SELECT * FROM orders WHERE kode = ? AND deleted_at IS NULL').get(kode)
+    const order = await db.get('SELECT * FROM orders WHERE kode = ? AND deleted_at IS NULL', kode)
     if (!order) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' })
     req.orderRow = order
     next()
   }
 
-  /* ───────── Health ───────── */
+  /* ───────── Health & Cron ───────── */
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
     try {
-      db.prepare('SELECT 1').get()
+      await db.get('SELECT 1 AS ok')
       res.json({ ok: true, time: new Date().toISOString() })
     } catch {
       res.status(500).json({ ok: false })
     }
+  })
+
+  app.get('/api/cron/backup', async (req, res) => {
+    const secret = process.env.CRON_SECRET
+    if (!secret) {
+      return res.status(503).json({ error: 'CRON_SECRET belum dikonfigurasi.' })
+    }
+    const authHeader = req.get('Authorization') || ''
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
+    const bufA = Buffer.from(token)
+    const bufB = Buffer.from(secret)
+    if (bufA.length !== bufB.length || bufA.length === 0 || !crypto.timingSafeEqual(bufA, bufB)) {
+      return res.status(401).json({ error: 'Unauthorized.' })
+    }
+
+    const summary = await getSummaryStats(db)
+    const now = new Date().toISOString()
+    await logAudit(db, 'cron', 'backup_check', 'orders', {
+      totalOrders: summary.totalOrders,
+      totalOmzet: summary.totalOmzet,
+    })
+    res.json({ ok: true, timestamp: now, totalOrders: summary.totalOrders })
   })
 
   /* ───────── Auth Admin ───────── */
@@ -264,7 +267,7 @@ export function createApp(db, options = {}) {
     }
 
     const username = parsed.data.username.toLowerCase()
-    const admin = db.prepare('SELECT id, username, password_hash FROM admins WHERE username = ?').get(username)
+    const admin = await db.get('SELECT id, username, password_hash FROM admins WHERE username = ?', username)
 
     if (!admin || !verifyPassword(parsed.data.password, admin.password_hash)) {
       loginFailures.set(ip, fails + 1)
@@ -277,9 +280,14 @@ export function createApp(db, options = {}) {
     const days = parsed.data.remember ? 30 : 7
     const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString()
 
-    db.prepare(
-      'INSERT INTO admin_sessions (id_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
-    ).run(idHash, admin.id, expiresAt, new Date().toISOString())
+    await db.run(
+      'INSERT INTO admin_sessions (id_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+      idHash,
+      admin.id,
+      expiresAt,
+      new Date().toISOString()
+    )
+    await logAudit(db, admin.username, 'login', 'admin_sessions')
 
     res.cookie(ADMIN_COOKIE_NAME, rawSid, {
       httpOnly: true,
@@ -292,25 +300,25 @@ export function createApp(db, options = {}) {
     res.json({ admin: { username: admin.username } })
   })
 
-  app.post('/api/admin/logout', (req, res) => {
+  app.post('/api/admin/logout', async (req, res) => {
     const sid = req.cookies?.[ADMIN_COOKIE_NAME]
     if (sid) {
-      db.prepare('DELETE FROM admin_sessions WHERE id_hash = ?').run(sha256(sid))
+      await db.run('DELETE FROM admin_sessions WHERE id_hash = ?', sha256(sid))
     }
     res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' })
     res.json({ ok: true })
   })
 
-  app.get('/api/admin/me', (req, res) => {
+  app.get('/api/admin/me', async (req, res) => {
     const sid = req.cookies?.[ADMIN_COOKIE_NAME]
-    const admin = verifyAdminSession(db, sid)
+    const admin = await verifyAdminSession(db, sid)
     if (!admin) return res.status(401).json({ error: 'Belum login.' })
     res.json({ admin: { username: admin.username } })
   })
 
   /* ───────── Pelanggan: Orders ───────── */
 
-  app.post('/api/orders', createLimiter, (req, res) => {
+  app.post('/api/orders', createLimiter, async (req, res) => {
     const parsed = createOrderSchema.safeParse(req.body)
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Data pesanan tidak valid.' })
@@ -328,19 +336,20 @@ export function createApp(db, options = {}) {
     }
 
     const now = new Date().toISOString()
-    const kode = makeUniqueOrderCode(db)
+    const kode = await makeUniqueOrderCode(db)
     const rawToken = randomToken(32)
     const tokenHash = sha256(rawToken)
     const history = [{ status: STATUSES[0], at: now }]
 
-    db.transaction(() => {
-      db.prepare(`
+    await db.transaction(async (tx) => {
+      await tx.run(
+        `
         INSERT INTO orders (
           kode, nama, wa, wa_norm, label, tanggal, jam, alamat, catatan, bayar,
           items_json, totals_json, status, created_at, updated_at,
           unread_admin, unread_customer, history_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
-      `).run(
+      `,
         kode,
         data.nama,
         data.wa,
@@ -359,37 +368,36 @@ export function createApp(db, options = {}) {
         JSON.stringify(history)
       )
 
-      db.prepare('INSERT INTO order_tokens (kode, token_hash, created_at) VALUES (?, ?, ?)').run(
+      await tx.run(
+        'INSERT INTO order_tokens (kode, token_hash, created_at) VALUES (?, ?, ?)',
         kode,
         tokenHash,
         now
       )
 
-      const insertMsg = db.prepare(
-        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)'
-      )
-      insertMsg.run(
+      await tx.run(
+        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
         crypto.randomUUID(),
         kode,
         'system',
         `Pesanan ${kode} dibuat (${serverTotals.boxes} box · Rp${serverTotals.total.toLocaleString('id-ID')}).`,
         now
       )
-      insertMsg.run(
+      await tx.run(
+        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
         crypto.randomUUID(),
         kode,
         'admin',
         `Halo ${data.nama}! 👋 Terima kasih sudah memesan di Nyam Box. Pesanan Anda sudah kami terima dan sedang disiapkan dapur. Silakan tanya apa saja di sini ya.`,
         new Date(Date.now() + 1).toISOString()
       )
-    })()
+    })
 
-    const order = getOrderWithChat(db, kode)
-    sse.broadcast('order:upsert', kode, order)
+    const order = await getOrderWithChat(db, kode)
     res.status(201).json({ order, customerToken: rawToken })
   })
 
-  app.post('/api/orders/claim', claimLimiter, (req, res) => {
+  app.post('/api/orders/claim', claimLimiter, async (req, res) => {
     const parsed = claimOrderSchema.safeParse(req.body)
     if (!parsed.success) {
       return res.status(400).json({ error: 'Kode atau nomor WhatsApp tidak cocok.' })
@@ -398,59 +406,45 @@ export function createApp(db, options = {}) {
     const kode = parsed.data.kode.toUpperCase()
     const waNorm = normalizeWA(parsed.data.wa)
 
-    const row = db.prepare('SELECT kode, wa_norm FROM orders WHERE kode = ? AND deleted_at IS NULL').get(kode)
+    const row = await db.get('SELECT kode, wa_norm FROM orders WHERE kode = ? AND deleted_at IS NULL', kode)
     if (!row || row.wa_norm !== waNorm) {
       return res.status(404).json({ error: 'Kode atau nomor WhatsApp tidak cocok.' })
     }
 
     const rawToken = randomToken(32)
-    db.prepare('INSERT INTO order_tokens (kode, token_hash, created_at) VALUES (?, ?, ?)').run(
+    await db.run(
+      'INSERT INTO order_tokens (kode, token_hash, created_at) VALUES (?, ?, ?)',
       kode,
       sha256(rawToken),
       new Date().toISOString()
     )
 
-    const order = getOrderWithChat(db, kode)
+    const order = await getOrderWithChat(db, kode)
     res.json({ order, customerToken: rawToken })
   })
 
-  app.post('/api/orders/stream-ticket', (req, res) => {
-    const parsed = streamTicketSchema.safeParse(req.body)
-    if (!parsed.success) return res.status(400).json({ error: 'Daftar token tidak valid.' })
-
-    const validKodes = []
-    for (const pair of parsed.data.tokens) {
-      const kode = pair.kode.toUpperCase()
-      if (verifyCustomerToken(db, kode, pair.token)) {
-        validKodes.push(kode)
-      }
-    }
-
-    const ticket = sse.createTicket(validKodes)
-    res.json({ ticket })
-  })
-
-  app.get('/api/orders/mine', (req, res) => {
+  app.get('/api/orders/mine', async (req, res) => {
     const pairs = parseTokenPairs(req.get('X-Order-Tokens'))
     const validKodes = []
     for (const p of pairs) {
-      if (verifyCustomerToken(db, p.kode, p.token)) {
+      if (await verifyCustomerToken(db, p.kode, p.token)) {
         validKodes.push(p.kode)
       }
     }
-    if (!validKodes.length) return res.json({ orders: [] })
+    if (!validKodes.length) return res.json({ orders: [], cursor: new Date().toISOString() })
 
     const placeholders = validKodes.map(() => '?').join(',')
-    const rows = db
-      .prepare(
-        `SELECT * FROM orders WHERE kode IN (${placeholders}) AND deleted_at IS NULL ORDER BY created_at DESC`
-      )
-      .all(...validKodes)
+    const rows = await db.all(
+      `SELECT * FROM orders WHERE kode IN (${placeholders}) AND deleted_at IS NULL ORDER BY created_at DESC`,
+      ...validKodes
+    )
 
-    res.json({ orders: attachChatsToRows(db, rows) })
+    const orders = await attachChatsToRows(db, rows)
+    const maxUpdated = rows.reduce((m, r) => (r.updated_at > m ? r.updated_at : m), '')
+    res.json({ orders, cursor: maxUpdated || new Date().toISOString() })
   })
 
-  app.post('/api/orders/:kode/messages', requireCustomerOrder, (req, res) => {
+  app.post('/api/orders/:kode/messages', requireCustomerOrder, async (req, res) => {
     const parsed = messageSchema.safeParse(req.body)
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Pesan tidak valid.' })
@@ -460,36 +454,40 @@ export function createApp(db, options = {}) {
     const now = new Date().toISOString()
     const msgId = crypto.randomUUID()
 
-    db.transaction(() => {
-      db.prepare('INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)').run(
+    await db.transaction(async (tx) => {
+      await tx.run(
+        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
         msgId,
         kode,
         'customer',
         parsed.data.text,
         now
       )
-      db.prepare(
-        'UPDATE orders SET unread_admin = unread_admin + 1, updated_at = ? WHERE kode = ?'
-      ).run(now, kode)
-    })()
+      await tx.run(
+        'UPDATE orders SET unread_admin = unread_admin + 1, updated_at = ? WHERE kode = ?',
+        now,
+        kode
+      )
+    })
 
     const message = { id: msgId, from: 'customer', text: parsed.data.text, at: now }
-    const order = getOrderWithChat(db, kode)
-    sse.broadcast('message:new', kode, { kode, message })
-    sse.broadcast('order:upsert', kode, order)
+    const order = await getOrderWithChat(db, kode)
     res.status(201).json({ message, order })
   })
 
-  app.post('/api/orders/:kode/read', requireCustomerOrder, (req, res) => {
+  app.post('/api/orders/:kode/read', requireCustomerOrder, async (req, res) => {
     const kode = req.orderRow.kode
     if (req.orderRow.unread_customer > 0) {
-      db.prepare('UPDATE orders SET unread_customer = 0 WHERE kode = ?').run(kode)
-      sse.broadcast('order:upsert', kode, getOrderWithChat(db, kode))
+      await db.run(
+        'UPDATE orders SET unread_customer = 0, updated_at = ? WHERE kode = ?',
+        new Date().toISOString(),
+        kode
+      )
     }
     res.json({ ok: true })
   })
 
-  app.post('/api/orders/:kode/receive', requireCustomerOrder, (req, res) => {
+  app.post('/api/orders/:kode/receive', requireCustomerOrder, async (req, res) => {
     const row = req.orderRow
     if (row.status !== 'Diantar') {
       return res.status(400).json({ error: 'Pesanan hanya bisa ditandai selesai saat status Diantar.' })
@@ -500,37 +498,85 @@ export function createApp(db, options = {}) {
     const msgId = crypto.randomUUID()
     const sysText = `Status pesanan: ${STATUS_INFO.Selesai.icon} Selesai`
 
-    db.transaction(() => {
-      db.prepare(
-        'UPDATE orders SET status = ?, history_json = ?, unread_admin = unread_admin + 1, updated_at = ? WHERE kode = ?'
-      ).run('Selesai', JSON.stringify(history), now, row.kode)
-      db.prepare('INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)').run(
+    await db.transaction(async (tx) => {
+      await tx.run(
+        'UPDATE orders SET status = ?, history_json = ?, unread_admin = unread_admin + 1, updated_at = ? WHERE kode = ?',
+        'Selesai',
+        JSON.stringify(history),
+        now,
+        row.kode
+      )
+      await tx.run(
+        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
         msgId,
         row.kode,
         'system',
         sysText,
         now
       )
-    })()
-
-    const order = getOrderWithChat(db, row.kode)
-    sse.broadcast('message:new', row.kode, {
-      kode: row.kode,
-      message: { id: msgId, from: 'system', text: sysText, at: now },
     })
-    sse.broadcast('order:upsert', row.kode, order)
+
+    const order = await getOrderWithChat(db, row.kode)
     res.json({ order })
+  })
+
+  /* ───────── Polling Real-time: /api/changes ───────── */
+
+  app.get('/api/changes', async (req, res) => {
+    const sid = req.cookies?.[ADMIN_COOKIE_NAME]
+    const admin = await verifyAdminSession(db, sid)
+
+    const since = typeof req.query.since === 'string' && req.query.since ? req.query.since : null
+    const nowIso = new Date().toISOString()
+
+    if (admin) {
+      if (!since) {
+        return res.json({ cursor: nowIso, serverTime: nowIso, orders: [] })
+      }
+      const rows = await db.all(
+        'SELECT * FROM orders WHERE updated_at > ? ORDER BY updated_at ASC LIMIT 100',
+        since
+      )
+      const orders = await attachChatsToRows(db, rows)
+      const nextCursor = rows.length ? rows[rows.length - 1].updated_at : since
+      return res.json({ cursor: nextCursor, serverTime: nowIso, orders })
+    }
+
+    const pairs = parseTokenPairs(req.get('X-Order-Tokens'))
+    const validKodes = []
+    for (const p of pairs) {
+      if (await verifyCustomerToken(db, p.kode, p.token)) {
+        validKodes.push(p.kode)
+      }
+    }
+    if (!validKodes.length) {
+      return res.status(401).json({ error: 'Tidak terautentikasi.' })
+    }
+
+    if (!since) {
+      return res.json({ cursor: nowIso, serverTime: nowIso, orders: [] })
+    }
+
+    const placeholders = validKodes.map(() => '?').join(',')
+    const rows = await db.all(
+      `SELECT * FROM orders WHERE kode IN (${placeholders}) AND deleted_at IS NULL AND updated_at > ? ORDER BY updated_at ASC LIMIT 100`,
+      ...validKodes,
+      since
+    )
+    const orders = await attachChatsToRows(db, rows)
+    const nextCursor = rows.length ? rows[rows.length - 1].updated_at : since
+    res.json({ cursor: nextCursor, serverTime: nowIso, orders })
   })
 
   /* ───────── Admin: Stats ───────── */
 
-  app.get('/api/admin/stats/sales', requireAdmin, (req, res) => {
+  app.get('/api/admin/stats/sales', requireAdmin, async (req, res) => {
     const parsed = salesStatsQuerySchema.safeParse(req.query)
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Parameter statistik tidak valid.' })
     }
     const { mode, metric, periods, includeArchived } = parsed.data
-    const stats = getSalesStats(db, {
+    const stats = await getSalesStats(db, {
       mode,
       metric,
       periods,
@@ -539,13 +585,13 @@ export function createApp(db, options = {}) {
     res.json(stats)
   })
 
-  app.get('/api/admin/stats/summary', requireAdmin, (_req, res) => {
-    res.json(getSummaryStats(db))
+  app.get('/api/admin/stats/summary', requireAdmin, async (_req, res) => {
+    res.json(await getSummaryStats(db))
   })
 
   /* ───────── Admin: Orders ───────── */
 
-  app.get('/api/admin/orders', requireAdmin, (req, res) => {
+  app.get('/api/admin/orders', requireAdmin, async (req, res) => {
     const archived = req.query.archived === '1'
     const limit = Math.min(Math.max(Number(req.query.limit) || 300, 1), 500)
     const before = typeof req.query.before === 'string' && req.query.before ? req.query.before : null
@@ -557,19 +603,22 @@ export function createApp(db, options = {}) {
       params.push(before)
     }
 
-    const rows = db
-      .prepare(`SELECT * FROM orders WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`)
-      .all(...params, limit)
+    const rows = await db.all(
+      `SELECT * FROM orders WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+      ...params,
+      limit
+    )
 
-    res.json({ orders: attachChatsToRows(db, rows) })
+    const maxUpdated = rows.reduce((m, r) => (r.updated_at > m ? r.updated_at : m), '')
+    res.json({ orders: await attachChatsToRows(db, rows), cursor: maxUpdated || new Date().toISOString() })
   })
 
-  app.post('/api/admin/orders/:kode/status', requireAdmin, (req, res) => {
+  app.post('/api/admin/orders/:kode/status', requireAdmin, async (req, res) => {
     const parsed = statusSchema.safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ error: 'Status tidak valid.' })
 
     const kode = String(req.params.kode || '').trim().toUpperCase()
-    const row = db.prepare('SELECT * FROM orders WHERE kode = ?').get(kode)
+    const row = await db.get('SELECT * FROM orders WHERE kode = ?', kode)
     if (!row) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' })
 
     const now = new Date().toISOString()
@@ -578,101 +627,112 @@ export function createApp(db, options = {}) {
     const msgId = crypto.randomUUID()
     const sysText = `Status pesanan: ${STATUS_INFO[nextStatus]?.icon || '❌'} ${nextStatus}`
 
-    db.transaction(() => {
-      db.prepare(
-        'UPDATE orders SET status = ?, history_json = ?, unread_customer = unread_customer + 1, updated_at = ? WHERE kode = ?'
-      ).run(nextStatus, JSON.stringify(history), now, kode)
-      db.prepare('INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)').run(
+    await db.transaction(async (tx) => {
+      await tx.run(
+        'UPDATE orders SET status = ?, history_json = ?, unread_customer = unread_customer + 1, updated_at = ? WHERE kode = ?',
+        nextStatus,
+        JSON.stringify(history),
+        now,
+        kode
+      )
+      await tx.run(
+        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
         msgId,
         kode,
         'system',
         sysText,
         now
       )
-    })()
-
-    const order = getOrderWithChat(db, kode)
-    sse.broadcast('message:new', kode, {
-      kode,
-      message: { id: msgId, from: 'system', text: sysText, at: now },
     })
-    sse.broadcast('order:upsert', kode, order)
+
+    await logAudit(db, req.admin.username, 'status_change', kode, { status: nextStatus })
+    const order = await getOrderWithChat(db, kode)
     res.json({ order })
   })
 
-  app.post('/api/admin/orders/:kode/messages', requireAdmin, (req, res) => {
+  app.post('/api/admin/orders/:kode/messages', requireAdmin, async (req, res) => {
     const parsed = messageSchema.safeParse(req.body)
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Pesan tidak valid.' })
     }
 
     const kode = String(req.params.kode || '').trim().toUpperCase()
-    const row = db.prepare('SELECT kode FROM orders WHERE kode = ?').get(kode)
+    const row = await db.get('SELECT kode FROM orders WHERE kode = ?', kode)
     if (!row) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' })
 
     const now = new Date().toISOString()
     const msgId = crypto.randomUUID()
 
-    db.transaction(() => {
-      db.prepare('INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)').run(
+    await db.transaction(async (tx) => {
+      await tx.run(
+        'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
         msgId,
         kode,
         'admin',
         parsed.data.text,
         now
       )
-      db.prepare(
-        'UPDATE orders SET unread_customer = unread_customer + 1, updated_at = ? WHERE kode = ?'
-      ).run(now, kode)
-    })()
+      await tx.run(
+        'UPDATE orders SET unread_customer = unread_customer + 1, updated_at = ? WHERE kode = ?',
+        now,
+        kode
+      )
+    })
 
     const message = { id: msgId, from: 'admin', text: parsed.data.text, at: now }
-    const order = getOrderWithChat(db, kode)
-    sse.broadcast('message:new', kode, { kode, message })
-    sse.broadcast('order:upsert', kode, order)
+    const order = await getOrderWithChat(db, kode)
     res.status(201).json({ message, order })
   })
 
-  app.post('/api/admin/orders/:kode/read', requireAdmin, (req, res) => {
+  app.post('/api/admin/orders/:kode/read', requireAdmin, async (req, res) => {
     const kode = String(req.params.kode || '').trim().toUpperCase()
-    const row = db.prepare('SELECT unread_admin FROM orders WHERE kode = ?').get(kode)
-    if (row && row.unread_admin > 0) {
-      db.prepare('UPDATE orders SET unread_admin = 0 WHERE kode = ?').run(kode)
-      sse.broadcast('order:upsert', kode, getOrderWithChat(db, kode))
+    const row = await db.get('SELECT unread_admin FROM orders WHERE kode = ?', kode)
+    if (row && Number(row.unread_admin) > 0) {
+      await db.run(
+        'UPDATE orders SET unread_admin = 0, updated_at = ? WHERE kode = ?',
+        new Date().toISOString(),
+        kode
+      )
     }
     res.json({ ok: true })
   })
 
-  app.post('/api/admin/orders/:kode/archive', requireAdmin, (req, res) => {
+  app.post('/api/admin/orders/:kode/archive', requireAdmin, async (req, res) => {
     const kode = String(req.params.kode || '').trim().toUpperCase()
     const now = new Date().toISOString()
-    const resUpd = db
-      .prepare('UPDATE orders SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE kode = ?')
-      .run(now, req.admin.username, now, kode)
+    const resUpd = await db.run(
+      'UPDATE orders SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE kode = ?',
+      now,
+      req.admin.username,
+      now,
+      kode
+    )
     if (resUpd.changes === 0) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' })
 
-    const order = getOrderWithChat(db, kode)
-    sse.broadcast('order:archived', kode, { kode, deletedAt: now, order })
+    await logAudit(db, req.admin.username, 'archive_order', kode)
+    const order = await getOrderWithChat(db, kode)
     res.json({ order })
   })
 
-  app.post('/api/admin/orders/:kode/restore', requireAdmin, (req, res) => {
+  app.post('/api/admin/orders/:kode/restore', requireAdmin, async (req, res) => {
     const kode = String(req.params.kode || '').trim().toUpperCase()
     const now = new Date().toISOString()
-    const resUpd = db
-      .prepare('UPDATE orders SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE kode = ?')
-      .run(now, kode)
+    const resUpd = await db.run(
+      'UPDATE orders SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE kode = ?',
+      now,
+      kode
+    )
     if (resUpd.changes === 0) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' })
 
-    const order = getOrderWithChat(db, kode)
-    sse.broadcast('order:upsert', kode, order)
+    await logAudit(db, req.admin.username, 'restore_order', kode)
+    const order = await getOrderWithChat(db, kode)
     res.json({ order })
   })
 
-  app.get('/api/admin/export', requireAdmin, (req, res) => {
+  app.get('/api/admin/export', requireAdmin, async (req, res) => {
     const format = req.query.format === 'csv' ? 'csv' : 'json'
-    const rows = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all()
-    const orders = attachChatsToRows(db, rows)
+    const rows = await db.all('SELECT * FROM orders ORDER BY created_at DESC')
+    const orders = await attachChatsToRows(db, rows)
     const stamp = new Date().toISOString().slice(0, 10)
 
     if (format === 'csv') {
@@ -686,7 +746,7 @@ export function createApp(db, options = {}) {
     res.send(JSON.stringify(orders, null, 2))
   })
 
-  app.post('/api/admin/import', requireAdmin, (req, res) => {
+  app.post('/api/admin/import', requireAdmin, async (req, res) => {
     const arr = Array.isArray(req.body) ? req.body : req.body?.orders
     if (!Array.isArray(arr)) {
       return res.status(400).json({ error: 'Format import harus berupa array pesanan.' })
@@ -696,19 +756,7 @@ export function createApp(db, options = {}) {
     let skipped = 0
     let failed = 0
 
-    const insertOrder = db.prepare(`
-      INSERT INTO orders (
-        kode, nama, wa, wa_norm, label, tanggal, jam, alamat, catatan, bayar,
-        items_json, totals_json, status, created_at, updated_at,
-        unread_admin, unread_customer, history_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(kode) DO NOTHING
-    `)
-    const insertMsg = db.prepare(
-      'INSERT OR IGNORE INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)'
-    )
-
-    const runImport = db.transaction(() => {
+    await db.transaction(async (tx) => {
       for (const o of arr) {
         try {
           if (!o || !o.kode || !o.nama || !o.wa || !Array.isArray(o.items)) {
@@ -724,7 +772,15 @@ export function createApp(db, options = {}) {
             ? o.history.map((h) => ({ ...h, status: normStatus(h.status) }))
             : [{ status, at: createdAt }]
 
-          const info = insertOrder.run(
+          const info = await tx.run(
+            `
+            INSERT INTO orders (
+              kode, nama, wa, wa_norm, label, tanggal, jam, alamat, catatan, bayar,
+              items_json, totals_json, status, created_at, updated_at,
+              unread_admin, unread_customer, history_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(kode) DO NOTHING
+          `,
             kode,
             String(o.nama).slice(0, 100),
             String(o.wa).slice(0, 25),
@@ -753,7 +809,8 @@ export function createApp(db, options = {}) {
           if (Array.isArray(o.chat)) {
             for (const m of o.chat) {
               const role = ['admin', 'customer', 'system'].includes(m.from) ? m.from : 'system'
-              insertMsg.run(
+              await tx.run(
+                'INSERT OR IGNORE INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
                 String(m.id || crypto.randomUUID()),
                 kode,
                 role,
@@ -769,54 +826,19 @@ export function createApp(db, options = {}) {
       }
     })
 
-    runImport()
-    if (uploaded > 0) {
-      const latest = db.prepare('SELECT * FROM orders WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 10').all()
-      for (const o of attachChatsToRows(db, latest)) {
-        sse.broadcast('order:upsert', o.kode, o)
-      }
-    }
+    await logAudit(db, req.admin.username, 'import_orders', 'orders', { uploaded, skipped, failed })
     res.json({ uploaded, skipped, failed })
   })
 
-  /* ───────── Real-time SSE ───────── */
-
-  app.get('/api/stream', (req, res) => {
-    const sid = req.cookies?.[ADMIN_COOKIE_NAME]
-    const admin = verifyAdminSession(db, sid)
-
-    let kodes = []
-    if (!admin) {
-      const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : ''
-      if (ticket) {
-        const consumed = sse.consumeTicket(ticket)
-        if (!consumed) return res.status(401).json({ error: 'Tiket stream tidak valid.' })
-        kodes = consumed
-      } else if (typeof req.query.tokens === 'string' && req.query.tokens) {
-        const pairs = parseTokenPairs(req.query.tokens)
-        kodes = pairs.filter((p) => verifyCustomerToken(db, p.kode, p.token)).map((p) => p.kode)
-      }
-      if (!kodes.length) return res.status(401).json({ error: 'Tidak terautentikasi untuk stream.' })
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-cache, no-transform')
-    res.setHeader('Connection', 'keep-alive')
-    res.setHeader('X-Accel-Buffering', 'no')
-    if (typeof res.flushHeaders === 'function') res.flushHeaders()
-
-    res.write(': connected\n\n')
-    sse.addClient(res, {
-      isAdmin: Boolean(admin),
-      kodes,
-      lastEventId: req.get('Last-Event-ID'),
-    })
+  // Pastikan path /api/* yang tidak dikenal selalu mengembalikan 404 JSON
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' })
   })
 
-  /* ───────── Production static files ───────── */
+  /* ───────── Standalone production static files (non-Vercel) ───────── */
 
   const distDir = options.distDir || path.resolve(process.cwd(), 'dist')
-  if (isProd && fs.existsSync(distDir)) {
+  if (isProd && !process.env.VERCEL && fs.existsSync(distDir)) {
     app.use(express.static(distDir))
     app.get(/^\/admin\/?$/, (_req, res) => {
       res.sendFile(path.join(distDir, 'admin.html'))
@@ -826,6 +848,15 @@ export function createApp(db, options = {}) {
     })
   }
 
-  app.locals.sse = sse
+  // Error handler JSON agar error async tidak menghasilkan halaman HTML
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err)
+    console.error('[api-error]', err)
+    if (req.path.startsWith('/api')) {
+      return res.status(500).json({ error: 'Terjadi kesalahan pada server.' })
+    }
+    res.status(500).send('Terjadi kesalahan pada server.')
+  })
+
   return app
 }

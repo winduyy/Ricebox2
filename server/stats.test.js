@@ -5,14 +5,15 @@ import { createAdmin } from './auth.js'
 import { createApp } from './app.js'
 import { weekStart, monthStart, buildPeriods, getSalesStats, getSummaryStats, toWibParts } from './stats.js'
 
-function insertOrder(db, { kode, createdAt, total = 50000, boxes = 2, status = 'Selesai', deletedAt = null }) {
-  db.prepare(`
+async function insertOrder(db, { kode, createdAt, total = 50000, boxes = 2, status = 'Selesai', deletedAt = null }) {
+  await db.run(
+    `
     INSERT INTO orders (
       kode, nama, wa, wa_norm, label, tanggal, jam, alamat, catatan, bayar,
       items_json, totals_json, status, created_at, updated_at, deleted_at,
       unread_admin, unread_customer, history_json
     ) VALUES (?, ?, ?, ?, '', ?, '11:30', 'Jl. Test', '', 'transfer', ?, ?, ?, ?, ?, ?, 0, 0, ?)
-  `).run(
+  `,
     kode,
     'Tester',
     '081234567890',
@@ -74,14 +75,13 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
   let adminCookie
 
   before(async () => {
-    db = openDatabase(':memory:')
-    createAdmin(db, 'adminstats', 'RahasiaKuat123!')
+    db = await openDatabase(':memory:')
+    await createAdmin(db, 'adminstats', 'RahasiaKuat123!')
 
     const app = createApp(db, {
       nodeEnv: 'test',
       cookieSecure: false,
       disableLoginDelay: true,
-      generalRateLimit: 1000,
     })
 
     await new Promise((resolve) => {
@@ -106,13 +106,13 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
     db.close()
   })
 
-  it('mengagregasi > 300 pesanan di SQL, mengisi celah 0, dan mengabaikan Dibatalkan/arsip', () => {
-    const testDb = openDatabase(':memory:')
+  it('mengagregasi > 300 pesanan di SQL, mengisi celah 0, dan mengabaikan Dibatalkan/arsip', async () => {
+    const testDb = await openDatabase(':memory:')
     const now = new Date('2026-12-02T05:00:00.000Z') // Rabu 2 Des 2026 12:00 WIB
 
     // 320 pesanan di minggu berjalan (Senin 30 Nov - Minggu 6 Des)
     for (let i = 0; i < 320; i++) {
-      insertOrder(testDb, {
+      await insertOrder(testDb, {
         kode: `RBX-BULK-${i}`,
         createdAt: '2026-12-01T04:00:00.000Z',
         total: 25000,
@@ -122,7 +122,7 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
     }
 
     // Pesanan di minggu sebelumnya (23-29 Nov)
-    insertOrder(testDb, {
+    await insertOrder(testDb, {
       kode: 'RBX-PREV-1',
       createdAt: '2026-11-25T05:00:00.000Z',
       total: 4000000,
@@ -131,14 +131,14 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
     })
 
     // Pesanan Dibatalkan & Diarsipkan harus diabaikan
-    insertOrder(testDb, {
+    await insertOrder(testDb, {
       kode: 'RBX-CANC-1',
       createdAt: '2026-12-01T05:00:00.000Z',
       total: 999000,
       boxes: 10,
       status: 'Dibatalkan',
     })
-    insertOrder(testDb, {
+    await insertOrder(testDb, {
       kode: 'RBX-ARCH-1',
       createdAt: '2026-12-01T06:00:00.000Z',
       total: 888000,
@@ -147,7 +147,7 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
       deletedAt: '2026-12-01T07:00:00.000Z',
     })
 
-    const stats = getSalesStats(testDb, { mode: 'week', metric: 'omzet', periods: 8, now })
+    const stats = await getSalesStats(testDb, { mode: 'week', metric: 'omzet', periods: 8, now })
     assert.equal(stats.tz, 'Asia/Jakarta')
     assert.equal(stats.periods.length, 8)
     assert.equal(stats.periods[0].omzet, 0)
@@ -163,7 +163,7 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
     assert.equal(prev.omzet, 4000000)
     assert.equal(stats.previousChangePct.omzet, 100)
 
-    const summary = getSummaryStats(testDb, now)
+    const summary = await getSummaryStats(testDb, now)
     assert.equal(summary.week.count, 320)
     assert.equal(summary.week.omzet, 8000000)
     assert.equal(summary.activeOrders, 1) // RBX-PREV-1 berstatus Pesanan Dibuat
@@ -186,7 +186,7 @@ describe('server/stats SQL aggregation & HTTP endpoints', () => {
     assert.equal(badPeriods.status, 400)
 
     // Buat 1 pesanan untuk hari ini
-    insertOrder(db, {
+    await insertOrder(db, {
       kode: 'RBX-HTTP-1',
       createdAt: new Date().toISOString(),
       total: 75000,
