@@ -178,3 +178,72 @@
   .bot-fab { right: 16px; bottom: 16px; }
   .bot-teaser { right: 86px; bottom: 26px; }
 }
+
+/* Status koneksi, skeleton loading, dan pesan chat gagal */
+.conn-banner { background: #fff4d6; color: #8a5600; border: 1.5px solid #ffd479; border-radius: 14px; padding: 10px 16px; margin-bottom: 16px; font-size: .88rem; font-weight: 600; }
+.skeleton-row { height: 22px; border-radius: 8px; background: linear-gradient(90deg, #f3ecee 25%, #faf6f7 50%, #f3ecee 75%); background-size: 200% 100%; animation: skel 1.4s infinite; margin-bottom: 12px; }
+@keyframes skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.bubble--failed { background: #d9534f !important; color: #fff !important; }
+
+/* Ringkasan periode WIB & Panel Grafik Penjualan */
+.admin-summary-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 12px 0 18px; }
+.stat--sub { background: #fff; box-shadow: var(--shadow); border: 1px solid var(--pink-100); }
+.stat--sub b { font-size: 1.15rem; color: var(--green-800); }
+.stat--sub span { font-size: .78rem; color: var(--muted); }
+
+.sales-panel { padding: 20px; margin-bottom: 20px; }
+.sales-panel__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.sales-panel__head h3 { margin: 0 0 2px; }
+.sales-panel__controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sales-panel__controls .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.sales-panel__kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; background: var(--pink-50); padding: 12px 16px; border-radius: 14px; margin-bottom: 16px; }
+.sales-kpi { display: flex; flex-direction: column; gap: 2px; }
+.sales-kpi small { font-size: .75rem; color: var(--muted); }
+.sales-kpi b { font-size: 1.05rem; color: var(--ink); }
+.delta--up { color: var(--green-600) !important; }
+.delta--down { color: #d9534f !important; }
+.delta--flat { color: var(--muted) !important; }
+.sales-panel__skeleton { padding: 8px 0; }
+.sales-panel__state { text-align: center; padding: 36px 16px; display: grid; gap: 8px; justify-items: center; }
+
+.sales-chart__svg-wrap { position: relative; width: 100%; }
+.sales-chart__svg { width: 100%; height: auto; display: block; overflow: visible; }
+.sales-chart__axis-y { font-size: 11px; fill: var(--muted); }
+.sales-chart__axis-x { font-size: 11px; fill: var(--muted); }
+.sales-chart__axis-x.is-current { fill: #d9536a; font-weight: 700; }
+.sales-chart__bar-group { cursor: pointer; outline: none; }
+.sales-chart__bar { fill: var(--green-500); transition: fill .18s, opacity .18s; }
+.sales-chart__bar--zero { fill: var(--pink-200); }
+.sales-chart__bar-group:hover .sales-chart__bar,
+.sales-chart__bar-group:focus-visible .sales-chart__bar,
+.sales-chart__bar-group.is-active .sales-chart__bar { fill: var(--green-600); }
+.sales-chart__bar-group.is-current .sales-chart__bar { fill: var(--pink-400); }
+.sales-chart__bar-group.is-current:hover .sales-chart__bar,
+.sales-chart__bar-group.is-current:focus-visible .sales-chart__bar,
+.sales-chart__bar-group.is-current.is-active .sales-chart__bar { fill: #e9677a; }
+.sales-chart__bar-group:focus-visible .sales-chart__bar { stroke: var(--green-800); stroke-width: 2; }
+.sales-chart__current-tag { font-size: 10px; font-weight: 700; fill: #d9536a; }
+
+.sales-chart__tooltip { position: absolute; top: 8px; transform: translateX(-50%); background: rgba(42, 35, 36, .95); color: #fff; padding: 10px 14px; border-radius: 12px; font-size: .78rem; line-height: 1.45; box-shadow: var(--shadow-lg); pointer-events: none; z-index: 5; min-width: 190px; max-width: 240px; }
+.sales-chart__tooltip-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; border-bottom: 1px solid rgba(255, 255, 255, .15); padding-bottom: 4px; }
+.sales-chart__badge { background: var(--pink-400); color: #fff; font-size: .66rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
+
+.sales-chart__legend { display: flex; gap: 16px; justify-content: flex-end; font-size: .76rem; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+.sales-chart__legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot-legend { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.dot-legend--normal { background: var(--green-500); }
+.dot-legend--current { background: var(--pink-400); }
+
+@media (max-width: 760px) {
+  .admin-summary-cards { grid-template-columns: repeat(2, 1fr); }
+  .sales-panel__kpis { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .admin-stats, .admin-summary-cards { grid-template-columns: 1fr; gap: 10px; }
+  .sales-panel { padding: 14px; }
+  .sales-panel__controls { width: 100%; }
+  .sales-chart__axis-x { font-size: 9.5px; }
+  .sales-chart__axis-y { font-size: 10px; }
+  .sales-chart__tooltip { min-width: 165px; font-size: .74rem; padding: 8px 10px; }
+}

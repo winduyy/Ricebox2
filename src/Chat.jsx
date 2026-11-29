@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { sendMessage, markRead, fmtTime } from './store'
+import { sendMessage, retryMessage, markRead, fmtTime } from './store'
 
 const QUICK = {
   customer: ['Pesanan saya sudah sampai mana?', 'Bisa ganti jam antar?', 'Sambalnya tolong dipisah ya', 'Sudah transfer, mohon dicek 🙏'],
@@ -17,8 +17,8 @@ export default function Chat({ order, me, title }) {
   const send = (t) => {
     const v = (t ?? text).trim()
     if (!v) return
-    sendMessage(order.kode, me, v)
     setText('')
+    sendMessage(order.kode, me, v).catch(() => {})
   }
 
   return (
@@ -34,9 +34,21 @@ export default function Chat({ order, me, title }) {
         {order.chat.map(m => m.from === 'system'
           ? <div key={m.id} className="chat__sys">{m.text} · {fmtTime(m.at)}</div>
           : (
-            <div key={m.id} className={`bubble ${m.from === me ? 'bubble--me' : ''}`}>
+            <div key={m.id} className={`bubble ${m.from === me ? 'bubble--me' : ''} ${m.failed ? 'bubble--failed' : ''}`}>
               <p>{m.text}</p>
-              <time>{fmtTime(m.at)}{m.from === me && ' ✓✓'}</time>
+              <time>
+                {m.pending ? 'Mengirim…' : m.failed ? 'Gagal terkirim' : `${fmtTime(m.at)}${m.from === me ? ' ✓✓' : ''}`}
+              </time>
+              {m.failed && (
+                <button
+                  type="button"
+                  className="link"
+                  style={{ fontSize: '.74rem', marginTop: 4, color: '#fff', textDecoration: 'underline' }}
+                  onClick={() => retryMessage(order.kode, m).catch(() => {})}
+                >
+                  ↻ Kirim ulang
+                </button>
+              )}
             </div>
           ))}
         <div ref={end} />

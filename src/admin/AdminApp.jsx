@@ -1,22 +1,20 @@
-import { useState } from 'react'
 import AdminLogin from './AdminLogin'
 import AdminDashboard from '../AdminDashboard'
-import { getAdminSession, adminLogout } from '../store'
+import { useAdminAuth, adminLogout } from '../store'
 
 export default function AdminApp() {
-  const [session, setSession] = useState(getAdminSession)
+  const { admin, loading } = useAdminAuth()
 
-  const handleSuccess = () => {
-    setSession(getAdminSession())
+  if (loading) {
+    return (
+      <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>
+        <div className="spinner" style={{ width: 36, height: 36 }} />
+      </div>
+    )
   }
 
-  const handleLogout = () => {
-    adminLogout()
-    setSession(null)
-  }
-
-  if (!session) {
-    return <AdminLogin onSuccess={handleSuccess} />
+  if (!admin) {
+    return <AdminLogin onSuccess={() => {}} />
   }
 
   return (
@@ -27,8 +25,9 @@ export default function AdminApp() {
             <span className="logo__icon">🍱</span> Nyam<b>Box</b> <em>Admin Panel</em>
           </div>
           <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+            <span className="muted small">👤 {admin.username}</span>
             <a href="/" className="btn btn--ghost btn--sm">🏪 Lihat Toko</a>
-            <button className="btn btn--ghost btn--sm" onClick={handleLogout} id="btn-admin-logout">🚪 Keluar</button>
+            <button className="btn btn--ghost btn--sm" onClick={adminLogout} id="btn-admin-logout">🚪 Keluar</button>
           </div>
         </div>
       </header>
@@ -36,4 +35,3 @@ export default function AdminApp() {
     </div>
   )
 }
-

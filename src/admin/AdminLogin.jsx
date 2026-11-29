@@ -8,14 +8,18 @@ export default function AdminLogin({ onSuccess }) {
   const [loading, setLoading] = useState(false)
   const [shake, setShake] = useState(0)
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     if (!f.username.trim() || !f.password) { setErr('Username dan password wajib diisi'); setShake(s => s + 1); return }
     setLoading(true); setErr('')
-    setTimeout(() => {
-      if (adminLogin(f.username, f.password, f.remember)) onSuccess()
-      else { setErr('Username atau password salah'); setShake(s => s + 1); setLoading(false) }
-    }, 600)
+    const res = await adminLogin(f.username.trim(), f.password, f.remember)
+    if (res.ok) {
+      onSuccess(res.admin)
+    } else {
+      setErr(res.error || 'Username atau password salah')
+      setShake(s => s + 1)
+      setLoading(false)
+    }
   }
 
   return (

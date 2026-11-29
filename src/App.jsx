@@ -2,27 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import './orders.css'
 import Success from './Success'
-import { MENU, CATEGORIES, ADDONS, ONGKIR, FREE_ONGKIR_MIN, DISKON_MIN_BOX, DISKON_PERSEN, rupiah, WA_NUMBER, itemDisplayName, itemSubLabel } from './data'
+import { MENU, CATEGORIES, ADDONS, FREE_ONGKIR_MIN, DISKON_MIN_BOX, DISKON_PERSEN, rupiah, WA_NUMBER, itemDisplayName, itemSubLabel, calcTotals } from './data'
 import { useTestimonials, addTestimonial, calcRatingSummary, fmtTestiDate } from './testimonials'
 import MyOrders from './MyOrders'
 import Chatbot from './Chatbot'
-import { createOrder, useOrders, getMyCodes, makeOrderCode } from './store'
+import { createOrder, useOrders, getMyCodes } from './store'
 
 const tomorrow = () => {
   const d = new Date(); d.setDate(d.getDate() + 1)
   return d.toISOString().slice(0, 10)
 }
 
-function calc(cart) {
-  const boxItems = cart.filter(i => !i.extra)
-  const boxes = boxItems.reduce((s, i) => s + (i.boxesCount || 1) * i.qty, 0)
-  const items = cart.reduce((s, i) => s + i.qty, 0)
-  const subtotal = cart.reduce((s, i) => s + i.unit * i.qty, 0)
-  const boxSubtotal = boxItems.reduce((s, i) => s + i.unit * i.qty, 0)
-  const diskon = boxes >= DISKON_MIN_BOX ? Math.round(boxSubtotal * DISKON_PERSEN / 100) : 0
-  const ongkir = items === 0 || subtotal - diskon >= FREE_ONGKIR_MIN ? 0 : ONGKIR
-  return { boxes, items, subtotal, diskon, ongkir, total: subtotal - diskon + ongkir }
-}
+const calc = calcTotals
 
 function Thumb({ item, className = '' }) {
   if (item.img) return <img className={className} src={item.img} alt={item.name} loading="lazy" />
@@ -697,18 +688,26 @@ function Checkout({ cart, onBack, onDone }) {
   const t = calc(cart)
   const [f, setF] = useState({ nama: '', wa: '', label: '', tanggal: tomorrow(), jam: '11:30', alamat: '', catatan: '', bayar: 'transfer' })
   const [err, setErr] = useState({})
+  const [submitting, setSubmitting] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
+    if (submitting) return
     const er = {}
     if (!f.nama.trim()) er.nama = 'Nama wajib diisi'
-    if (!/^(08|628)\d{8,11}$/.test(f.wa.replace(/\D/g, ''))) er.wa = 'Nomor WhatsApp tidak valid (contoh 0812xxxx)'
+    if (!/^(08|628|\+628)\d{7,12}$/.test(f.wa.replace(/[\s-]/g, ''))) er.wa = 'Nomor WhatsApp tidak valid (contoh 0812xxxx)'
     if (f.tanggal < tomorrow()) er.tanggal = 'Pemesanan minimal H-1'
     if (!f.alamat.trim()) er.alamat = 'Alamat wajib diisi'
     setErr(er)
     if (Object.keys(er).length) return
-    onDone({ ...f, kode: makeOrderCode(), items: cart, t })
+    setSubmitting(true)
+    try {
+      await onDone({ ...f, items: cart, t })
+    } catch (error) {
+      setErr({ form: error.message || 'Gagal membuat pesanan. Coba lagi.' })
+      setSubmitting(false)
+    }
   }
 
   const F = ({ k, label, children, full }) => (
@@ -761,7 +760,10 @@ function Checkout({ cart, onBack, onDone }) {
               </div>
             ))}
             <Summary t={t} />
-            <button type="submit" className="btn btn--primary w100" id="buat-pesanan">Buat Pesanan</button>
+            {err.form && <small className="err" style={{ display: 'block', marginBottom: 8 }}>{err.form}</small>}
+            <button type="submit" className="btn btn--primary w100" id="buat-pesanan" disabled={submitting}>
+              {submitting ? 'Membuat pesanan…' : 'Buat Pesanan'}
+            </button>
           </aside>
         </form>
       </div>
@@ -1084,7 +1086,7 @@ export default function App() {
   const [page, setPage] = useState(getRoute)
   const [lastKode, setLastKode] = useState(() => getMyCodes()[0] || null)
   const [toast, setToast] = useState('')
-  const orders = useOrders()
+  const { orders } = useOrders()
   const order = orders.find(o => o.kode === lastKode)
 
   useEffect(() => {
@@ -1116,7 +1118,7 @@ export default function App() {
         {page === 'cara-pesan' && <CaraPesan />}
         {page === 'testimoni' && <Testimoni />}
         {page === 'pesanan' && <MyOrders initial={lastKode} onShop={() => go('katalog')} />}
-        {page === 'checkout' && <Checkout cart={cart} onBack={() => go('katalog')} onDone={(o) => { createOrder(o); setLastKode(o.kode); setCart([]); go('success') }} />}
+        {page === 'checkout' && <Checkout cart={cart} onBack={() => go('katalog')} onDone={async (o) => { const created = await createOrder(o); setLastKode(created.kode); setCart([]); go('success') }} />}
         {page === 'success' && (order ? <Success order={order} onHome={() => go('home')} /> : <Hero />)}
         {page === 'admin' && <AdminRedirect />}
       </main>
