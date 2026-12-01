@@ -27,7 +27,7 @@ export default function AdminApp() {
           <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
             <span className="muted small">👤 {admin.username}</span>
             <a href="/" className="btn btn--ghost btn--sm">🏪 Lihat Toko</a>
-            <button className="btn btn--ghost btn--sm" onClick={adminLogout} id="btn-admin-logout">🚪 Keluar</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={adminLogout} id="btn-admin-logout">🚪 Keluar</button>
           </div>
         </div>
       </header>

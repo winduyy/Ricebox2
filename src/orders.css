@@ -103,14 +103,16 @@
 .bot-fab.is-open { background: var(--green-800); box-shadow: var(--shadow-lg); }
 .bot-fab__ic { font-size: 1.7rem; line-height: 1; }
 .bot-fab.is-open .bot-fab__ic { font-size: 1.2rem; }
-.bot-fab::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--pink-400); animation: ring 2.4s infinite; }
+.bot-fab::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--pink-400); animation: ring 2.4s infinite; pointer-events: none; }
 .bot-fab.is-open::before { display: none; }
-.bot-fab__badge { position: absolute; top: -2px; right: -2px; min-width: 22px; height: 22px; border-radius: 999px; background: var(--green-500); color: #fff; font-size: .72rem; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; }
+.bot-fab__badge { position: absolute; top: -2px; right: -2px; min-width: 22px; height: 22px; border-radius: 999px; background: var(--green-500); color: #fff; font-size: .72rem; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; pointer-events: none; }
 @keyframes ring { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(1.6); opacity: 0; } }
 @keyframes botIn { from { transform: scale(0) rotate(-90deg); } }
 
-.bot-teaser { position: fixed; right: 96px; bottom: 36px; z-index: 95; background: #fff; padding: 10px 36px 10px 16px; border-radius: 18px 18px 4px 18px; box-shadow: var(--shadow-lg); font-size: .85rem; font-weight: 500; animation: zoom .4s; }
-.bot-teaser span { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: .7rem; color: var(--muted); padding: 4px; }
+.bot-teaser { position: fixed; right: 96px; bottom: 36px; z-index: 95; background: #fff; border-radius: 18px 18px 4px 18px; box-shadow: var(--shadow-lg); font-size: .85rem; font-weight: 500; animation: zoom .4s; display: flex; align-items: center; }
+.bot-teaser__open { padding: 10px 8px 10px 16px; text-align: left; }
+.bot-teaser__close { padding: 10px 12px 10px 6px; font-size: .75rem; color: var(--muted); }
+.bot-teaser__close:hover { color: var(--ink); }
 
 .bot { position: fixed; right: 24px; bottom: 100px; z-index: 95; width: min(390px, calc(100vw - 32px)); height: min(600px, calc(100vh - 130px)); background: rgba(255, 255, 255, .96); backdrop-filter: blur(18px); border-radius: 26px; box-shadow: 0 30px 80px -20px rgba(80, 30, 40, .45); border: 1px solid #fff; display: flex; flex-direction: column; overflow: hidden; transform-origin: bottom right; transform: scale(.6) translateY(30px); opacity: 0; pointer-events: none; transition: transform .35s cubic-bezier(.2, .9, .3, 1.2), opacity .25s; }
 .bot--open { transform: none; opacity: 1; pointer-events: auto; }

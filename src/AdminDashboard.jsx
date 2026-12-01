@@ -25,11 +25,13 @@ const NEXT_LABEL = { 'Pesanan Dibuat': '🛵 Antar Sekarang', 'Diantar': '🎉 T
 
 export default function AdminDashboard() {
   const [showArchived, setShowArchived] = useState(false)
-  const { orders, loading, error } = useOrders({ isAdmin: true, archived: showArchived })
+  const { orders, loading, error, refresh } = useOrders({ isAdmin: true, archived: showArchived })
   const [selected, setSelected] = useState(null)
   const [filter, setFilter] = useState('Semua')
   const [migrating, setMigrating] = useState(false)
   const [migrateMsg, setMigrateMsg] = useState(null)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionErr, setActionErr] = useState('')
 
   const [chartMode, setChartMode] = useState('week')
   const [chartMetric, setChartMetric] = useState('omzet')
@@ -140,11 +142,30 @@ export default function AdminDashboard() {
     setMigrateMsg(null)
     try {
       const res = await importLocalOrders()
+      await refresh()
+      loadSales(chartMode, chartMetric)
+      loadSummary()
       setMigrateMsg(`✅ Migrasi selesai: ${res.uploaded} diunggah, ${res.skipped} dilewati (sudah ada), ${res.failed} gagal.`)
     } catch (err) {
       setMigrateMsg(`⚠️ Gagal mengunggah: ${err.message}`)
     } finally {
       setMigrating(false)
+    }
+  }
+
+  const runOrderAction = async (fn, onDone) => {
+    if (actionBusy) return
+    setActionBusy(true)
+    setActionErr('')
+    try {
+      await fn()
+      if (onDone) onDone()
+      loadSales(chartMode, chartMetric)
+      loadSummary()
+    } catch (err) {
+      setActionErr(err.message || 'Gagal memproses aksi pesanan. Coba lagi.')
+    } finally {
+      setActionBusy(false)
     }
   }
 
@@ -303,25 +324,28 @@ export default function AdminDashboard() {
         <div className="filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           {['Semua', ...STATUSES, CANCELLED].map(s => (
             <button
+              type="button"
               key={s}
               className={`pill ${filter === s && !showArchived ? 'pill--active' : ''}`}
-              onClick={() => { setShowArchived(false); setFilter(s); setSelected(null) }}
+              onClick={() => { setShowArchived(false); setFilter(s); setSelected(null); setActionErr('') }}
               id={`admin-filter-${s}`}
             >
               {s}
             </button>
           ))}
           <button
+            type="button"
             className={`pill ${showArchived ? 'pill--active' : ''}`}
-            onClick={() => { setShowArchived(a => !a); setFilter('Semua'); setSelected(null) }}
+            onClick={() => { setShowArchived(a => !a); setFilter('Semua'); setSelected(null); setActionErr('') }}
             id="admin-filter-arsip"
           >
             🗂️ Arsip
           </button>
           <span style={{ flex: 1 }} />
-          <a className="btn btn--ghost btn--sm" href={exportOrdersUrl('json')} id="admin-export-json">⬇️ Ekspor JSON</a>
-          <a className="btn btn--ghost btn--sm" href={exportOrdersUrl('csv')} id="admin-export-csv">⬇️ Ekspor CSV</a>
+          <a className="btn btn--ghost btn--sm" href={exportOrdersUrl('json')} download id="admin-export-json">⬇️ Ekspor JSON</a>
+          <a className="btn btn--ghost btn--sm" href={exportOrdersUrl('csv')} download id="admin-export-csv">⬇️ Ekspor CSV</a>
           <button
+            type="button"
             className="btn btn--ghost btn--sm"
             onClick={handleImport}
             disabled={migrating}
@@ -334,7 +358,7 @@ export default function AdminDashboard() {
         {migrateMsg && (
           <div className="panel" style={{ padding: '12px 16px', marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>{migrateMsg}</span>
-            <button className="link" onClick={() => setMigrateMsg(null)}>✕ Tutup</button>
+            <button type="button" className="link" onClick={() => setMigrateMsg(null)}>✕ Tutup</button>
           </div>
         )}
 
@@ -355,7 +379,7 @@ export default function AdminDashboard() {
             <aside className="order-list">
               {list.length === 0 && <p className="muted small">Tidak ada pesanan.</p>}
               {list.map(o => (
-                <button key={o.kode} id={`admin-order-${o.kode}`} className={`order-item ${o.kode === order?.kode ? 'on' : ''}`} onClick={() => setSelected(o.kode)}>
+                <button type="button" key={o.kode} id={`admin-order-${o.kode}`} className={`order-item ${o.kode === order?.kode ? 'on' : ''}`} onClick={() => { setSelected(o.kode); setActionErr('') }}>
                   <div><b>{o.kode}</b>{o.unreadAdmin > 0 && <span className="unread">{o.unreadAdmin}</span>}</div>
                   <small>{o.nama} · {rupiah(o.t.total)}</small>
                   <small>{fmtDate(o.createdAt)} {fmtTime(o.createdAt)}</small>
@@ -371,15 +395,56 @@ export default function AdminDashboard() {
                   <span className={statusClass(order.status)}>{order.status}</span>
                 </div>
                 <StatusTracker order={order} />
+                {actionErr && <small className="err" style={{ display: 'block', marginTop: 10 }}>⚠️ {actionErr}</small>}
                 <div className="status-actions">
-                  {!order.deletedAt && next && <button className="btn btn--primary grow" id="admin-next-status" onClick={() => setStatus(order.kode, next)}>{NEXT_LABEL[order.status]}</button>}
+                  {!order.deletedAt && next && (
+                    <button
+                      type="button"
+                      className="btn btn--primary grow"
+                      id="admin-next-status"
+                      disabled={actionBusy}
+                      onClick={() => runOrderAction(() => setStatus(order.kode, next))}
+                    >
+                      {actionBusy ? 'Menyimpan…' : NEXT_LABEL[order.status]}
+                    </button>
+                  )}
                   {!order.deletedAt && order.status !== CANCELLED && order.status !== 'Selesai' && (
-                    <button className="btn btn--ghost" id="admin-cancel" onClick={() => confirm('Batalkan pesanan ini?') && setStatus(order.kode, CANCELLED)}>Batalkan</button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      id="admin-cancel"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        if (confirm('Batalkan pesanan ini?')) runOrderAction(() => setStatus(order.kode, CANCELLED))
+                      }}
+                    >
+                      Batalkan
+                    </button>
                   )}
                   {order.deletedAt ? (
-                    <button className="btn btn--primary" id="admin-restore" onClick={() => restoreOrder(order.kode)}>♻️ Pulihkan</button>
+                    <button
+                      type="button"
+                      className="btn btn--primary"
+                      id="admin-restore"
+                      disabled={actionBusy}
+                      onClick={() => runOrderAction(() => restoreOrder(order.kode), () => setSelected(null))}
+                    >
+                      {actionBusy ? 'Memulihkan…' : '♻️ Pulihkan'}
+                    </button>
                   ) : (
-                    <button className="btn btn--danger" id="admin-archive" onClick={() => { if (confirm('Arsipkan pesanan ini? (Bisa dipulihkan nanti)')) { archiveOrder(order.kode); setSelected(null) } }}>🗂️ Arsipkan</button>
+                    <button
+                      type="button"
+                      className="btn btn--danger"
+                      id="admin-archive"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        if (confirm('Arsipkan pesanan ini? (Bisa dipulihkan nanti)')) {
+                          runOrderAction(() => archiveOrder(order.kode), () => setSelected(null))
+                        }
+                      }}
+                    >
+                      🗂️ Arsipkan
+                    </button>
                   )}
                 </div>
                 <OrderReceipt order={order} />

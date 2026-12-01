@@ -48,11 +48,11 @@ function Navbar({ count, onCart, go, page }) {
     const f = () => setScrolled(window.scrollY > 20)
     window.addEventListener('scroll', f); return () => window.removeEventListener('scroll', f)
   }, [])
-  const link = (p, label, id) => <button onClick={() => go(p)} id={id} className={page === p ? 'active' : ''}>{label}</button>
+  const link = (p, label, id) => <button type="button" onClick={() => go(p)} id={id} className={page === p ? 'active' : ''}>{label}</button>
   return (
     <header className={`nav ${scrolled || page !== 'home' ? 'nav--solid' : ''}`}>
       <div className="container nav__inner">
-        <button className="logo" onClick={() => go('home')} id="nav-logo">
+        <button type="button" className="logo" onClick={() => go('home')} id="nav-logo">
           <span className="logo__icon">🍱</span> Nyam<b>Box</b>
         </button>
         <nav className="nav__links">
@@ -61,7 +61,7 @@ function Navbar({ count, onCart, go, page }) {
           {link('cara-pesan', 'Cara Pesan', 'nav-cara')}
           {link('testimoni', 'Testimoni', 'nav-testi')}
           {link('pesanan', '📦 Pesanan Saya', 'nav-pesanan')}
-          <button className="btn-cart" onClick={onCart} id="nav-keranjang">
+          <button type="button" className="btn-cart" onClick={onCart} id="nav-keranjang">
             🛒 Keranjang <span key={count} className="badge pop">{count}</span>
           </button>
         </nav>
@@ -71,7 +71,7 @@ function Navbar({ count, onCart, go, page }) {
 }
 
 /* ---------------- Hero ---------------- */
-function Hero() {
+function Hero({ go }) {
   return (
     <section className="hero" id="beranda">
       <div className="blob blob--1" /><div className="blob blob--2" />
@@ -81,8 +81,8 @@ function Hero() {
           <h1>Ricebox hangat, siap antar ke <span className="hl">kantor</span> dan <span className="hl">acara</span> Anda.</h1>
           <p>Nasi pulen, lauk dimasak pagi ini, dikemas rapi. Pesan minimal H-1, gratis ongkir untuk pemesanan di atas {rupiah(FREE_ONGKIR_MIN)}.</p>
           <div className="hero__cta">
-            <a href="#/katalog" className="btn btn--primary" id="hero-katalog">Lihat Katalog →</a>
-            <a href="#/cara-pesan" className="btn btn--ghost" id="hero-cara">Cara Pesan</a>
+            <a href="#/katalog" className="btn btn--primary" id="hero-katalog" onClick={e => { if (go) { e.preventDefault(); go('katalog') } }}>Lihat Katalog →</a>
+            <a href="#/cara-pesan" className="btn btn--ghost" id="hero-cara" onClick={e => { if (go) { e.preventDefault(); go('cara-pesan') } }}>Cara Pesan</a>
           </div>
           <div className="hero__pills">
             <span>✅ Dimasak fresh tiap pagi</span>
@@ -135,14 +135,14 @@ function BestSellersSection({ onPick, go }) {
                 <p>{m.desc}</p>
                 <div className="card__foot">
                   <b>{rupiah(m.price)}</b>
-                  <button className="btn btn--primary btn--sm" id={`home-pilih-${m.id}`} onClick={() => onPick(m)}>Pilih</button>
+                  <button type="button" className="btn btn--primary btn--sm" id={`home-pilih-${m.id}`} onClick={() => onPick(m)}>Pilih</button>
                 </div>
               </div>
             </article>
           ))}
         </div>
         <div style={{ textAlign: 'center', marginTop: '36px' }}>
-          <button className="btn btn--ghost" onClick={() => go('katalog')} id="home-lihat-katalog">
+          <button type="button" className="btn btn--ghost" onClick={() => go('katalog')} id="home-lihat-katalog">
             Lihat Semua Menu di Katalog →
           </button>
         </div>
@@ -286,7 +286,7 @@ function PromoBannerSection() {
 function HomePage({ onPick, onQuick, go }) {
   return (
     <>
-      <Hero />
+      <Hero go={go} />
       <BestSellersSection onPick={onPick} onQuick={onQuick} go={go} />
       <FeaturesSection />
       <EventSolutionsSection go={go} />
@@ -334,7 +334,7 @@ function Katalog({ onPick, onQuick }) {
         </div>
         <div className="filters">
           {CATEGORIES.map(c => (
-            <button key={c} id={`filter-${c}`} className={`pill ${cat === c ? 'pill--active' : ''}`} onClick={() => setCat(c)}>{c}</button>
+            <button type="button" key={c} id={`filter-${c}`} className={`pill ${cat === c ? 'pill--active' : ''}`} onClick={() => setCat(c)}>{c}</button>
           ))}
         </div>
         <div className="grid">
@@ -351,8 +351,8 @@ function Katalog({ onPick, onQuick }) {
                 <div className="card__foot">
                   <b>{rupiah(m.price)}</b>
                   {m.cat === 'Pelengkap'
-                    ? <button className="btn btn--ghost btn--sm" id={`tambah-${m.id}`} onClick={() => onQuick(m)}>+ Tambah</button>
-                    : <button className="btn btn--primary btn--sm" id={`pilih-${m.id}`} onClick={() => onPick(m)}>Pilih</button>}
+                    ? <button type="button" className="btn btn--ghost btn--sm" id={`tambah-${m.id}`} onClick={() => onQuick(m)}>+ Tambah</button>
+                    : <button type="button" className="btn btn--primary btn--sm" id={`pilih-${m.id}`} onClick={() => onPick(m)}>Pilih</button>}
                 </div>
               </div>
             </article>
@@ -374,8 +374,14 @@ function DetailModal({ item, onClose, onAdd }) {
 
   const slotsCount = isPkg ? (item.drinkSlots || 1) : 0
   const drinksList = useMemo(() => MENU.filter(m => m.cat === 'Minuman'), [])
+  const baseDrinkPrice = item.baseDrinkPrice || 4000
+  const defaultDrink = useMemo(
+    () => drinksList.find(d => d.price <= baseDrinkPrice)?.name || drinksList[0]?.name || '',
+    [drinksList, baseDrinkPrice]
+  )
 
-  const [selectedDrinks, setSelectedDrinks] = useState(() => Array(slotsCount).fill(''))
+  const [selectedDrinks, setSelectedDrinks] = useState(() => Array(slotsCount).fill(defaultDrink))
+  const [drinkErr, setDrinkErr] = useState('')
   const [iceLevel, setIceLevel] = useState('Normal')
   const [sugarLevel, setSugarLevel] = useState('Normal')
   const [addons, setAddons] = useState([])
@@ -383,7 +389,6 @@ function DetailModal({ item, onClose, onAdd }) {
   const [note, setNote] = useState('')
 
   // Hitung selisih harga minuman jika memilih minuman yang lebih mahal dari harga dasar paket
-  const baseDrinkPrice = item.baseDrinkPrice || 4000
   const extraDrinksFee = useMemo(() => {
     if (!isPkg) return 0
     return selectedDrinks.reduce((sum, drinkName) => {
@@ -403,7 +408,17 @@ function DetailModal({ item, onClose, onAdd }) {
   const isReady = !isPkg || remainingDrinks === 0
 
   const handleAdd = () => {
-    if (!isReady) return
+    if (!isReady) {
+      const missingIdx = selectedDrinks.findIndex(d => !d)
+      setDrinkErr(`Silakan pilih ${remainingDrinks} minuman lagi sebelum menambahkan ke keranjang.`)
+      const el = document.getElementById(`drink-slot-${missingIdx >= 0 ? missingIdx : 0}`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus()
+      }
+      return
+    }
+    setDrinkErr('')
     let key
     if (isPkg) {
       const drinksKey = [...selectedDrinks].sort().join('|')
@@ -432,7 +447,7 @@ function DetailModal({ item, onClose, onAdd }) {
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
-        <button className="close" onClick={onClose} id="modal-close">✕</button>
+        <button type="button" className="close" onClick={onClose} id="modal-close" aria-label="Tutup">✕</button>
         <Thumb className="modal__img" item={item} />
         <div className="modal__body">
           <div className="card__meta">⭐ {item.rating} · {item.sold} terjual</div>
@@ -523,6 +538,7 @@ function DetailModal({ item, onClose, onAdd }) {
                       value={selectedDrinks[idx]}
                       onChange={e => {
                         const val = e.target.value
+                        setDrinkErr('')
                         setSelectedDrinks(prev => {
                           const next = [...prev]
                           next[idx] = val
@@ -549,7 +565,7 @@ function DetailModal({ item, onClose, onAdd }) {
                   type="button"
                   className="drink-quick-sync"
                   id="btn-sync-drinks"
-                  onClick={() => setSelectedDrinks(Array(slotsCount).fill(selectedDrinks[0]))}
+                  onClick={() => { setDrinkErr(''); setSelectedDrinks(Array(slotsCount).fill(selectedDrinks[0])) }}
                 >
                   ⚡ Samakan semua slot ({selectedDrinks[0]})
                 </button>
@@ -580,17 +596,13 @@ function DetailModal({ item, onClose, onAdd }) {
             onChange={e => setNote(e.target.value)}
           />
 
+          {drinkErr && <small className="err" style={{ display: 'block', marginTop: 8 }}>{drinkErr}</small>}
+
           <div className="modal__foot">
             <Qty value={qty} set={setQty} />
-            {isReady ? (
-              <button className="btn btn--primary grow" id="modal-tambah" onClick={handleAdd}>
-                Tambah · {rupiah(unit * qty)}
-              </button>
-            ) : (
-              <button className="btn btn--primary grow" id="modal-tambah" disabled title={`Pilih ${remainingDrinks} minuman lagi`}>
-                Pilih {remainingDrinks} minuman lagi
-              </button>
-            )}
+            <button type="button" className="btn btn--primary grow" id="modal-tambah" onClick={handleAdd}>
+              {isReady ? `Tambah · ${rupiah(unit * qty)}` : `Pilih ${remainingDrinks} minuman lagi`}
+            </button>
           </div>
         </div>
       </div>
@@ -601,9 +613,9 @@ function DetailModal({ item, onClose, onAdd }) {
 function Qty({ value, set, min = 1 }) {
   return (
     <div className="qty">
-      <button onClick={() => set(Math.max(min, value - 1))} aria-label="kurang">−</button>
+      <button type="button" onClick={() => set(Math.max(min, value - 1))} aria-label="kurang">−</button>
       <span>{value}</span>
-      <button onClick={() => set(value + 1)} aria-label="tambah">+</button>
+      <button type="button" onClick={() => set(value + 1)} aria-label="tambah">+</button>
     </div>
   )
 }
@@ -621,10 +633,10 @@ function CartDrawer({ open, cart, setQty, remove, onClose, onCheckout, onQuick, 
       <aside className={`drawer ${open ? 'open' : ''}`}>
         <div className="drawer__head">
           <h3>🛒 Keranjang <small>({t.boxes} box{t.items - t.boxes > 0 ? ` + ${t.items - t.boxes} item` : ''})</small></h3>
-          <button className="close close--static" onClick={onClose} id="cart-close">✕</button>
+          <button type="button" className="close close--static" onClick={onClose} id="cart-close" aria-label="Tutup keranjang">✕</button>
         </div>
         {cart.length === 0 ? (
-          <div className="drawer__empty"><div>🍱</div><p>Keranjang masih kosong.</p><button className="btn btn--primary" onClick={onShop}>Mulai Belanja</button></div>
+          <div className="drawer__empty"><div>🍱</div><p>Keranjang masih kosong.</p><button type="button" className="btn btn--primary" onClick={onShop} id="cart-mulai-belanja">Mulai Belanja</button></div>
         ) : (
           <>
             <div className="drawer__items">
@@ -637,7 +649,7 @@ function CartDrawer({ open, cart, setQty, remove, onClose, onCheckout, onQuick, 
                     <span className="price">{rupiah(i.unit)}/{i.extra ? 'pcs' : 'box'}</span>
                     <div className="line__act">
                       <Qty value={i.qty} set={(v) => setQty(i.key, v)} />
-                      <button className="link" onClick={() => remove(i.key)}>Hapus</button>
+                      <button type="button" className="link" onClick={() => remove(i.key)}>Hapus</button>
                     </div>
                   </div>
                 </div>
@@ -647,7 +659,7 @@ function CartDrawer({ open, cart, setQty, remove, onClose, onCheckout, onQuick, 
                   <h4>🥤 Lengkapi pesananmu</h4>
                   <div className="upsell__row">
                     {saran.map(m => (
-                      <button key={m.id} className="upsell__item" onClick={() => onQuick(m)} id={`saran-${m.id}`}>
+                      <button type="button" key={m.id} className="upsell__item" onClick={() => onQuick(m)} id={`saran-${m.id}`}>
                         <Thumb item={m} />
                         <span>{m.name}</span>
                         <b>+{rupiah(m.price)}</b>
@@ -663,7 +675,7 @@ function CartDrawer({ open, cart, setQty, remove, onClose, onCheckout, onQuick, 
                 <div className="bar"><i style={{ width: `${Math.min(100, t.boxes / DISKON_MIN_BOX * 100)}%` }} /></div>
               </div>
               <Summary t={t} />
-              <button className="btn btn--primary w100" onClick={onCheckout} id="cart-checkout">Lanjut ke Pengiriman →</button>
+              <button type="button" className="btn btn--primary w100" onClick={onCheckout} id="cart-checkout">Lanjut ke Pengiriman →</button>
             </div>
           </>
         )}
@@ -718,10 +730,25 @@ function Checkout({ cart, onBack, onDone }) {
     </div>
   )
 
+  if (cart.length === 0) {
+    return (
+      <section className="section checkout">
+        <div className="container">
+          <div className="empty-state panel">
+            <div>🛒</div>
+            <h2>Keranjang masih kosong</h2>
+            <p className="muted">Tambahkan menu favorit terlebih dahulu sebelum melanjutkan ke pengiriman.</p>
+            <button type="button" className="btn btn--primary" onClick={onBack} id="checkout-empty-katalog">Lihat Katalog →</button>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="section checkout">
       <div className="container">
-        <button className="link back" onClick={onBack} id="back-katalog">← Kembali ke Katalog</button>
+        <button type="button" className="link back" onClick={onBack} id="back-katalog">← Kembali ke Katalog</button>
         <div className="steps">
           {['Keranjang', 'Data Pengiriman', 'Selesai'].map((s, i) => <span key={s} className={i <= 1 ? 'on' : ''}><i>{i + 1}</i>{s}</span>)}
         </div>
@@ -772,7 +799,7 @@ function Checkout({ cart, onBack, onDone }) {
 }
 
 /* ---------------- Cara Pesan, Testimoni, Footer ---------------- */
-function CaraPesan() {
+function CaraPesan({ go }) {
   const s = [
     ['🍱', 'Pilih Menu', 'Buka katalog, pilih ricebox dan lauk/pelengkap favorit Anda.'],
     ['🛒', 'Isi Keranjang', 'Tentukan jumlah box, diskon grosir 10% otomatis terhitung mulai 5 box.'],
@@ -797,13 +824,13 @@ function CaraPesan() {
             </div>
           ))}
         </div>
-        <div className="page-cta"><a href="#/katalog" className="btn btn--primary" id="cara-ke-katalog">Mulai Pesan Sekarang →</a></div>
+        <div className="page-cta"><a href="#/katalog" className="btn btn--primary" id="cara-ke-katalog" onClick={e => { if (go) { e.preventDefault(); go('katalog') } }}>Mulai Pesan Sekarang →</a></div>
       </div>
     </section>
   )
 }
 
-function Testimoni() {
+function Testimoni({ go }) {
   const testimonials = useTestimonials()
   const { avg, count } = calcRatingSummary(testimonials)
 
@@ -1038,6 +1065,7 @@ function Testimoni() {
         {testimonials.length > visibleCount && (
           <div style={{ textAlign: 'center', marginTop: '28px' }}>
             <button
+              type="button"
               className="btn btn--ghost"
               id="testi-load-more"
               onClick={() => setVisibleCount(c => c + 6)}
@@ -1048,7 +1076,7 @@ function Testimoni() {
         )}
 
         <div className="page-cta">
-          <a href="#/katalog" className="btn btn--primary" id="testi-ke-katalog">
+          <a href="#/katalog" className="btn btn--primary" id="testi-ke-katalog" onClick={e => { if (go) { e.preventDefault(); go('katalog') } }}>
             Coba Sendiri, Lihat Katalog →
           </a>
         </div>
@@ -1065,7 +1093,7 @@ function Footer({ go }) {
         <div><h4>Jam Operasional</h4><p>Senin – Sabtu<br />06.00 – 19.00 WIB</p></div>
         <div><h4>Kontak</h4><p>📞 0831-7582-5081<br />📍 Jl. Contoh No. 12, Kota Anda<br />📸 @nyambox.id</p></div>
       </div>
-      <p className="footer__copy">© 2026 Nyam Box · Praktikum E-Commerce Manajemen Informatika<br />Sebagian foto: Wikimedia Commons (CC BY-SA)<br /><button className="footer__admin" onClick={() => go('admin')} id="footer-admin">🔐 Admin</button></p>
+      <p className="footer__copy">© 2026 Nyam Box · Praktikum E-Commerce Manajemen Informatika<br />Sebagian foto: Wikimedia Commons (CC BY-SA)<br /><button type="button" className="footer__admin" onClick={() => go('admin')} id="footer-admin">🔐 Admin</button></p>
     </footer>
   )
 }
@@ -1075,7 +1103,7 @@ const ROUTES = ['home', 'katalog', 'cara-pesan', 'testimoni', 'pesanan', 'checko
 const getRoute = () => { const r = location.hash.replace(/^#\/?/, ''); return ROUTES.includes(r) ? r : 'home' }
 
 function AdminRedirect() {
-  useEffect(() => { window.location.replace('/admin.html') }, [])
+  useEffect(() => { window.location.replace('/admin') }, [])
   return null
 }
 
@@ -1085,9 +1113,10 @@ export default function App() {
   const [drawer, setDrawer] = useState(false)
   const [page, setPage] = useState(getRoute)
   const [lastKode, setLastKode] = useState(() => getMyCodes()[0] || null)
+  const [lastOrder, setLastOrder] = useState(null)
   const [toast, setToast] = useState('')
   const { orders } = useOrders()
-  const order = orders.find(o => o.kode === lastKode)
+  const order = orders.find(o => o.kode === lastKode) || (lastOrder?.kode === lastKode ? lastOrder : null)
 
   useEffect(() => {
     const f = () => { setPage(getRoute()); window.scrollTo({ top: 0 }) }
@@ -1101,7 +1130,22 @@ export default function App() {
     document.title = `${titles[page] || 'Nyam Box'} — Nyam Box`
   }, [page])
 
-  const go = (p) => { location.hash = p === 'home' ? '/' : '/' + p }
+  const go = (p) => {
+    setDrawer(false)
+    setPick(null)
+    if (p === 'admin') {
+      window.location.href = '/admin'
+      return
+    }
+    const targetHash = p === 'home' ? '#/' : `#/${p}`
+    if (location.hash === targetHash || (p === 'home' && !location.hash)) {
+      setPage(p)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else {
+      location.hash = targetHash
+      setPage(p)
+    }
+  }
   const add = (item) => {
     setCart(c => { const ex = c.find(i => i.key === item.key); return ex ? c.map(i => i.key === item.key ? { ...i, qty: i.qty + item.qty } : i) : [...c, item] })
     setPick(null); setToast(`✅ ${item.qty}× ${item.name} masuk keranjang`)
@@ -1115,11 +1159,11 @@ export default function App() {
       <main key={page} className="page-anim">
         {page === 'home' && <HomePage onPick={setPick} onQuick={quick} go={go} />}
         {page === 'katalog' && <Katalog onPick={setPick} onQuick={quick} />}
-        {page === 'cara-pesan' && <CaraPesan />}
-        {page === 'testimoni' && <Testimoni />}
+        {page === 'cara-pesan' && <CaraPesan go={go} />}
+        {page === 'testimoni' && <Testimoni go={go} />}
         {page === 'pesanan' && <MyOrders initial={lastKode} onShop={() => go('katalog')} />}
-        {page === 'checkout' && <Checkout cart={cart} onBack={() => go('katalog')} onDone={async (o) => { const created = await createOrder(o); setLastKode(created.kode); setCart([]); go('success') }} />}
-        {page === 'success' && (order ? <Success order={order} onHome={() => go('home')} /> : <Hero />)}
+        {page === 'checkout' && <Checkout cart={cart} onBack={() => go('katalog')} onDone={async (o) => { const created = await createOrder(o); setLastOrder(created); setLastKode(created.kode); setCart([]); go('success') }} />}
+        {page === 'success' && (order ? <Success order={order} onHome={() => go('home')} onOrders={() => go('pesanan')} onTestimoni={() => go('testimoni')} /> : <Hero go={go} />)}
         {page === 'admin' && <AdminRedirect />}
       </main>
       <Footer go={go} />
@@ -1129,7 +1173,7 @@ export default function App() {
         remove={(k) => setCart(c => c.filter(i => i.key !== k))}
         onCheckout={() => { setDrawer(false); go('checkout') }} />
       {count > 0 && page === 'katalog' && !drawer && (
-        <button className="fab" onClick={() => setDrawer(true)} id="fab-cart">🛒 {count} item · {rupiah(calc(cart).total)}</button>
+        <button type="button" className="fab" onClick={() => setDrawer(true)} id="fab-cart">🛒 {count} item · {rupiah(calc(cart).total)}</button>
       )}
       {toast && <div className="toast">{toast}</div>}
       {page !== 'admin' && <Chatbot onPick={setPick} onQuick={quick} go={go} />}

@@ -29,20 +29,31 @@ export function StatusTracker({ order }) {
 /** Tombol pelanggan untuk menandai pesanan sudah diterima */
 export function ReceivedButton({ order }) {
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   if (order.status !== 'Diantar') return null
   return (
-    <button
-      className="btn btn--primary w100"
-      id={`terima-${order.kode}`}
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true)
-        try { await setStatus(order.kode, 'Selesai', false) }
-        finally { setBusy(false) }
-      }}
-    >
-      {busy ? 'Menyimpan…' : '✅ Pesanan Sudah Saya Terima'}
-    </button>
+    <div>
+      <button
+        type="button"
+        className="btn btn--primary w100"
+        id={`terima-${order.kode}`}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          setErr('')
+          try {
+            await setStatus(order.kode, 'Selesai', false)
+          } catch (error) {
+            setErr(error.message || 'Gagal memperbarui status pesanan.')
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        {busy ? 'Menyimpan…' : '✅ Pesanan Sudah Saya Terima'}
+      </button>
+      {err && <small className="err" style={{ display: 'block', marginTop: 6 }}>⚠️ {err}</small>}
+    </div>
   )
 }
 
@@ -140,13 +151,13 @@ export default function MyOrders({ initial, onShop }) {
             <div>📦</div>
             <h2>Belum ada pesanan</h2>
             <p className="muted">Pesanan yang Anda buat akan muncul di sini beserta status dan chat dengan admin.</p>
-            <button className="btn btn--primary" onClick={onShop} id="orders-ke-katalog">Lihat Katalog</button>
+            <button type="button" className="btn btn--primary" onClick={onShop} id="orders-ke-katalog">Lihat Katalog</button>
           </div>
         ) : (
           <div className="orders-layout">
             <aside className="order-list">
               {orders.map(o => (
-                <button key={o.kode} id={`order-${o.kode}`} className={`order-item ${o.kode === order?.kode ? 'on' : ''}`} onClick={() => setSel(o.kode)}>
+                <button type="button" key={o.kode} id={`order-${o.kode}`} className={`order-item ${o.kode === order?.kode ? 'on' : ''}`} onClick={() => setSel(o.kode)}>
                   <div><b>{o.kode}</b>{o.unreadCustomer > 0 && <span className="unread">{o.unreadCustomer}</span>}</div>
                   <small>{fmtDate(o.createdAt)} · {rupiah(o.t.total)}</small>
                   <span className={statusClass(o.status)}>{o.status}</span>

@@ -72,7 +72,7 @@ export default function AdminLogin({ onSuccess }) {
 
           {err && <div className="al__err">⚠️ {err}</div>}
 
-          <button className="btn btn--primary w100" id="admin-login" disabled={loading}>
+          <button type="submit" className="btn btn--primary w100" id="admin-login" disabled={loading}>
             {loading ? <span className="spinner" /> : 'Masuk ke Dashboard →'}
           </button>
 

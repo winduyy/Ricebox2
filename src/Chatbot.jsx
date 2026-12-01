@@ -120,7 +120,11 @@ export default function Chatbot({ onPick, onQuick, go }) {
   const [unread, setUnread] = useState(1)
   const end = useRef(null)
   const input = useRef(null)
+  const openRef = useRef(open)
+  const replyTimerRef = useRef(null)
 
+  useEffect(() => { openRef.current = open }, [open])
+  useEffect(() => () => { if (replyTimerRef.current) clearTimeout(replyTimerRef.current) }, [])
   useEffect(() => { const t = setTimeout(() => setTeaser(true), 4000); return () => clearTimeout(t) }, [])
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [msgs, typing, open])
   const toggle = (v) => {
@@ -135,28 +139,40 @@ export default function Chatbot({ onPick, onQuick, go }) {
     setMsgs(m => [...m, { from: 'user', text: (raw ?? text).trim() }])
     setText('')
     setTyping(true)
-    setTimeout(() => {
+    replyTimerRef.current = setTimeout(() => {
+      replyTimerRef.current = null
       setMsgs(m => [...m, { from: 'bot', ...answer(v) }])
       setTyping(false)
-      if (!open) setUnread(u => u + 1)
+      if (!openRef.current) setUnread(u => u + 1)
     }, 500 + Math.min(v.length * 15, 600))
+  }
+
+  const resetChat = () => {
+    if (replyTimerRef.current) {
+      clearTimeout(replyTimerRef.current)
+      replyTimerRef.current = null
+    }
+    setTyping(false)
+    setMsgs([WELCOME])
   }
 
   const act = (a) => {
     if (a.href) return window.open(a.href, '_blank', 'noreferrer')
     go(a.go); setOpen(false)
   }
-  const pick = (m) => { if (m.extra) onQuick(m); else { onPick(m); setOpen(false) } }
+  const pick = (m) => { if (m.cat === 'Pelengkap') onQuick(m); else { onPick(m); setOpen(false) } }
 
   return (
     <>
       {teaser && !open && (
-        <button className="bot-teaser" onClick={() => toggle(true)} id="chatbot-teaser">
-          👋 Bingung pilih menu? Tanya Nyambot!
-          <span onClick={e => { e.stopPropagation(); setTeaser(false) }} aria-label="tutup">✕</span>
-        </button>
+        <div className="bot-teaser" id="chatbot-teaser">
+          <button type="button" className="bot-teaser__open" onClick={() => toggle(true)}>
+            👋 Bingung pilih menu? Tanya Nyambot!
+          </button>
+          <button type="button" className="bot-teaser__close" onClick={() => setTeaser(false)} aria-label="Tutup">✕</button>
+        </div>
       )}
-      <button className={`bot-fab ${open ? 'is-open' : ''}`} onClick={() => toggle()} id="chatbot-toggle" aria-label="Buka chatbot">
+      <button type="button" className={`bot-fab ${open ? 'is-open' : ''}`} onClick={() => toggle()} id="chatbot-toggle" aria-label={open ? 'Tutup chatbot' : 'Buka chatbot'}>
         <span className="bot-fab__ic">{open ? '✕' : '🤖'}</span>
         {!open && unread > 0 && <span className="bot-fab__badge">{unread}</span>}
       </button>
@@ -165,7 +181,7 @@ export default function Chatbot({ onPick, onQuick, go }) {
         <header className="bot__head">
           <span className="bot__avatar">🤖</span>
           <div><b>Nyambot</b><small><i className="dot" /> Asisten virtual · selalu online</small></div>
-          <button onClick={() => setMsgs([WELCOME])} title="Mulai ulang" id="chatbot-reset">↻</button>
+          <button type="button" onClick={resetChat} title="Mulai ulang" id="chatbot-reset" aria-label="Mulai ulang chat">↻</button>
         </header>
 
         <div className="bot__body">
@@ -178,16 +194,16 @@ export default function Chatbot({ onPick, onQuick, go }) {
                   <div className="bot-menus">
                     {m.menus.map(x => (
                       <div key={x.id} className="bot-menu">
-                        <img src={x.img} alt={x.name} />
+                        {x.img ? <img src={x.img} alt={x.name} /> : <span className="receipt__emoji">{x.emoji || '🍱'}</span>}
                         <div><b>{x.name}</b><small>⭐ {x.rating} · {rupiah(x.price)}</small></div>
-                        <button onClick={() => pick(x)} id={`bot-pick-${x.id}-${i}`}>{x.extra ? '+ Tambah' : 'Pilih'}</button>
+                        <button type="button" onClick={() => pick(x)} id={`bot-pick-${x.id}-${i}`}>{x.cat === 'Pelengkap' ? '+ Tambah' : 'Pilih'}</button>
                       </div>
                     ))}
                   </div>
                 )}
-                {m.actions && <div className="bot-actions">{m.actions.map(a => <button key={a.label} onClick={() => act(a)}>{a.label} →</button>)}</div>}
+                {m.actions && <div className="bot-actions">{m.actions.map(a => <button type="button" key={a.label} onClick={() => act(a)}>{a.label} →</button>)}</div>}
                 {m.suggest && i === msgs.length - 1 && (
-                  <div className="bot-suggest">{SUGGEST.map(s => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
+                  <div className="bot-suggest">{SUGGEST.map(s => <button type="button" key={s} onClick={() => send(s)}>{s}</button>)}</div>
                 )}
               </div>
             </div>
@@ -197,7 +213,7 @@ export default function Chatbot({ onPick, onQuick, go }) {
         </div>
 
         {!msgs[msgs.length - 1]?.suggest && (
-          <div className="bot__chips">{SUGGEST.map(s => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
+          <div className="bot__chips">{SUGGEST.map(s => <button type="button" key={s} onClick={() => send(s)}>{s}</button>)}</div>
         )}
         <form className="bot__input" onSubmit={e => { e.preventDefault(); send() }}>
           <input ref={input} id="chatbot-input" value={text} onChange={e => setText(e.target.value)} placeholder="Tanya menu, ongkir, atau kode pesanan..." autoComplete="off" />

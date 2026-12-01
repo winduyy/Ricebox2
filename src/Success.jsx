@@ -2,7 +2,7 @@ import { WA_NUMBER, BANK_INFO, rupiah, itemDisplayName, addonLabel } from './dat
 import { OrderReceipt } from './OrderReceipt'
 import { bayarLabel } from './store'
 
-function Success({ order, onHome }) {
+function Success({ order, onHome, onOrders, onTestimoni }) {
   const msg = [
     `Halo Nyam Box, saya ingin konfirmasi pre-order *${order.kode}*`,
     `--------------------------------`,
@@ -88,13 +88,23 @@ function Success({ order, onHome }) {
                 <p className="muted small">Puas dengan kemudahan memesan? Tulis ulasan singkat untuk membantu pelanggan lain!</p>
               </div>
             </div>
-            <a href="#/testimoni" className="btn btn--ghost btn--sm w100" id="success-tulis-testimoni">
+            <a
+              href="#/testimoni"
+              className="btn btn--ghost btn--sm w100"
+              id="success-tulis-testimoni"
+              onClick={e => { if (onTestimoni) { e.preventDefault(); onTestimoni() } }}
+            >
               ✍️ Tulis Testimoni Sekarang
             </a>
           </div>
 
-          <div style={{ marginTop: '20px' }}>
-            <button className="btn btn--ghost w100" onClick={onHome} id="kembali-beranda">
+          <div className="success__actions">
+            {onOrders && (
+              <button type="button" className="btn btn--primary" onClick={onOrders} id="success-lihat-pesanan">
+                📦 Pantau Pesanan
+              </button>
+            )}
+            <button type="button" className="btn btn--ghost" onClick={onHome} id="kembali-beranda">
               ← Kembali ke Beranda
             </button>
           </div>

@@ -9,6 +9,7 @@ const QUICK = {
 export default function Chat({ order, me, title }) {
   const [text, setText] = useState('')
   const end = useRef(null)
+  const inputRef = useRef(null)
   const other = me === 'admin' ? 'customer' : 'admin'
 
   useEffect(() => { markRead(order.kode, me) }, [order.kode, order.chat.length, me])
@@ -16,7 +17,10 @@ export default function Chat({ order, me, title }) {
 
   const send = (t) => {
     const v = (t ?? text).trim()
-    if (!v) return
+    if (!v) {
+      inputRef.current?.focus()
+      return
+    }
     setText('')
     sendMessage(order.kode, me, v).catch(() => {})
   }
@@ -54,10 +58,10 @@ export default function Chat({ order, me, title }) {
         <div ref={end} />
       </div>
       <div className="chat__quick">
-        {QUICK[me].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
+        {QUICK[me].map(q => <button type="button" key={q} onClick={() => send(q)}>{q}</button>)}
       </div>
       <form className="chat__input" onSubmit={e => { e.preventDefault(); send() }}>
-        <input id={`chat-input-${me}`} value={text} onChange={e => setText(e.target.value)} placeholder="Tulis pesan..." />
+        <input ref={inputRef} id={`chat-input-${me}`} value={text} onChange={e => setText(e.target.value)} placeholder="Tulis pesan..." />
         <button className="btn btn--primary" id={`chat-send-${me}`} type="submit">Kirim ➤</button>
       </form>
     </div>
