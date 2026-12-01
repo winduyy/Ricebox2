@@ -392,4 +392,48 @@ describe('Nyam Box Backend API', () => {
       legacyDb.close()
     }
   })
+
+  it('memvalidasi konfigurasi Turso di Vercel dan memberi pesan jelas jika tabel admins kosong', async () => {
+    const prevUrl = process.env.TURSO_DATABASE_URL
+    const prevToken = process.env.TURSO_AUTH_TOKEN
+    try {
+      delete process.env.TURSO_DATABASE_URL
+      delete process.env.TURSO_AUTH_TOKEN
+      assert.throws(() => createDatabaseClient({ isVercel: true }), /TURSO_DATABASE_URL belum disetel/)
+
+      process.env.TURSO_DATABASE_URL = 'file:data/ricebox.db'
+      assert.throws(() => createDatabaseClient({ isVercel: true }), /bukan file lokal/)
+
+      process.env.TURSO_DATABASE_URL = 'libsql://example.turso.io'
+      assert.throws(() => createDatabaseClient({ isVercel: true }), /TURSO_AUTH_TOKEN belum disetel/)
+
+      process.env.TURSO_AUTH_TOKEN = 'libsql://example.turso.io'
+      assert.throws(() => createDatabaseClient({ isVercel: true }), /tertukar dengan URL/)
+    } finally {
+      if (prevUrl === undefined) delete process.env.TURSO_DATABASE_URL
+      else process.env.TURSO_DATABASE_URL = prevUrl
+      if (prevToken === undefined) delete process.env.TURSO_AUTH_TOKEN
+      else process.env.TURSO_AUTH_TOKEN = prevToken
+    }
+
+    const emptyDb = await openDatabase(':memory:')
+    const emptyApp = createApp(emptyDb, { nodeEnv: 'test', cookieSecure: false, disableLoginDelay: true })
+    const emptyServer = await new Promise((resolve) => {
+      const s = emptyApp.listen(0, '127.0.0.1', () => resolve(s))
+    })
+    try {
+      const addr = emptyServer.address()
+      const res = await fetch(`http://127.0.0.1:${addr.port}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'NyamBox2026Admin' }),
+      })
+      assert.equal(res.status, 503)
+      const body = await res.json()
+      assert.match(body.error, /ADMIN_USER/)
+    } finally {
+      await new Promise((resolve) => emptyServer.close(resolve))
+      emptyDb.close()
+    }
+  })
 })

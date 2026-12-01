@@ -269,7 +269,18 @@ export function createApp(db, options = {}) {
     const username = parsed.data.username.toLowerCase()
     const admin = await db.get('SELECT id, username, password_hash FROM admins WHERE username = ?', username)
 
-    if (!admin || !verifyPassword(parsed.data.password, admin.password_hash)) {
+    if (!admin) {
+      const countRow = await db.get('SELECT COUNT(*) AS c FROM admins')
+      if (Number(countRow?.c || 0) === 0) {
+        return res.status(503).json({
+          error: 'Akun admin belum dibuat di database. Setel ADMIN_USER dan ADMIN_PASSWORD (min. 10 karakter) di Environment Variables lalu Redeploy.',
+        })
+      }
+      loginFailures.set(ip, fails + 1)
+      return res.status(401).json({ error: 'Username atau password salah.' })
+    }
+
+    if (!verifyPassword(parsed.data.password, admin.password_hash)) {
       loginFailures.set(ip, fails + 1)
       return res.status(401).json({ error: 'Username atau password salah.' })
     }

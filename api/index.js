@@ -18,6 +18,22 @@ async function getApp() {
   return appPromise
 }
 
+function formatInitError(err) {
+  if (err?.isConfigError && err.message) {
+    return err.message
+  }
+  const code = typeof err?.code === 'string' ? err.code : ''
+  const msg = String(err?.message || '')
+  if (/401|403|unauthorized|forbidden|jwt|token/i.test(msg)) {
+    return 'Autentikasi database Turso ditolak. Periksa TURSO_AUTH_TOKEN di Environment Variables Vercel lalu Redeploy.'
+  }
+  if (/URL_INVALID|ENOTFOUND|ECONNREFUSED|fetch failed|HRANA|SERVER_ERROR|SQLITE/i.test(`${code} ${msg}`)) {
+    const suffix = code ? ` (${code})` : ''
+    return `Gagal terhubung ke database Turso${suffix}. Periksa TURSO_DATABASE_URL dan TURSO_AUTH_TOKEN di Environment Variables Vercel lalu Redeploy.`
+  }
+  return 'Gagal menginisialisasi server. Periksa logs Vercel dan Environment Variables (TURSO_DATABASE_URL, TURSO_AUTH_TOKEN).'
+}
+
 export default async function handler(req, res) {
   try {
     const app = await getApp()
@@ -26,6 +42,6 @@ export default async function handler(req, res) {
     console.error('[vercel-init-error]', err)
     res.statusCode = 500
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify({ error: 'Gagal menginisialisasi server.' }))
+    res.end(JSON.stringify({ error: formatInitError(err) }))
   }
 }

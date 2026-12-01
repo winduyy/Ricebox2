@@ -140,10 +140,31 @@ function wrapExecutor(execObj) {
   }
 }
 
+function cleanEnvValue(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim().replace(/^(['"])(.*)\1$/, '$2').trim()
+  return trimmed || undefined
+}
+
+function configError(message) {
+  const err = new Error(message)
+  err.isConfigError = true
+  return err
+}
+
 export function createDatabaseClient(options = {}) {
-  const rawUrl = options.url ?? process.env.TURSO_DATABASE_URL ?? process.env.DB_PATH ?? 'file:data/ricebox.db'
-  if (process.env.VERCEL && !options.url && !process.env.TURSO_DATABASE_URL) {
-    throw new Error('TURSO_DATABASE_URL wajib disetel di Environment Variables Vercel.')
+  const isVercel = Boolean(options.isVercel ?? process.env.VERCEL)
+  const envUrl = cleanEnvValue(process.env.TURSO_DATABASE_URL)
+  const envDbPath = cleanEnvValue(process.env.DB_PATH)
+  const rawUrl = options.url ?? envUrl ?? envDbPath ?? 'file:data/ricebox.db'
+
+  if (isVercel && !options.url) {
+    if (!envUrl) {
+      throw configError('TURSO_DATABASE_URL belum disetel di Environment Variables Vercel.')
+    }
+    if (!/^(libsql|https?|wss?):\/\//i.test(envUrl)) {
+      throw configError('TURSO_DATABASE_URL di Vercel harus berupa URL Turso (libsql://... atau https://...), bukan file lokal.')
+    }
   }
 
   const url = normalizeUrl(rawUrl)
@@ -154,7 +175,16 @@ export function createDatabaseClient(options = {}) {
     }
   }
 
-  const authToken = options.authToken ?? process.env.TURSO_AUTH_TOKEN ?? undefined
+  const authToken = options.authToken ?? cleanEnvValue(process.env.TURSO_AUTH_TOKEN)
+  if (isVercel && !options.url) {
+    if (!authToken) {
+      throw configError('TURSO_AUTH_TOKEN belum disetel di Environment Variables Vercel.')
+    }
+    if (/^(libsql|https?|wss?):\/\//i.test(authToken)) {
+      throw configError('TURSO_AUTH_TOKEN tertukar dengan URL database (libsql://...). Isi dengan Auth Token dari Turso.')
+    }
+  }
+
   const client = createClient(authToken ? { url, authToken } : { url })
   const base = wrapExecutor(client)
 
