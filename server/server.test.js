@@ -1,8 +1,9 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { createDatabaseClient, ensureSchema, openDatabase } from './db.js'
+import { buildPgPoolConfig, convertSqlitePlaceholdersToPg, createDatabaseClient, ensureSchema, openDatabase } from './db.js'
 import { createAdmin, seedInitialAdmin } from './auth.js'
 import { createApp } from './app.js'
+import { getSalesStats, getSummaryStats } from './stats.js'
 
 const SAMPLE_ITEMS = [
   { key: '1--', id: 1, name: 'Ricebox Ayam Katsu', unit: 25000, qty: 2, boxesCount: 1, extra: false },
@@ -475,5 +476,74 @@ describe('Nyam Box Backend API', () => {
       await new Promise((resolve) => emptyServer.close(resolve))
       emptyDb.close()
     }
+  })
+
+  it('mendukung konversi placeholder, konfigurasi SSL Supabase, deteksi DATABASE_URL, dan query statistik PostgreSQL', async () => {
+    assert.equal(
+      convertSqlitePlaceholdersToPg("SELECT * FROM orders WHERE kode = ? AND catatan != 'apa?' AND status = ?"),
+      "SELECT * FROM orders WHERE kode = $1 AND catatan != 'apa?' AND status = $2"
+    )
+
+    const supaCfg = buildPgPoolConfig(
+      'postgresql://postgres.abcdef:rahasia@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true',
+      true
+    )
+    assert.deepEqual(supaCfg.ssl, { rejectUnauthorized: false })
+    assert.equal(supaCfg.max, 5)
+    assert.doesNotMatch(supaCfg.connectionString, /sslmode=|pgbouncer=/)
+
+    const localCfg = buildPgPoolConfig('postgresql://postgres:pass@localhost:5432/ricebox', false)
+    assert.equal(localCfg.ssl, false)
+
+    const prevDbUrl = process.env.DATABASE_URL
+    try {
+      process.env.DATABASE_URL = 'postgresql://postgres.abc:pass@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres'
+      const pgDb = createDatabaseClient({ isVercel: true })
+      assert.equal(pgDb.dialect, 'postgres')
+      assert.equal(pgDb.isEphemeral, false)
+      await pgDb.close()
+
+      process.env.DATABASE_URL = 'not-a-pg-url'
+      assert.throws(() => createDatabaseClient({ isVercel: true }), /Connection String PostgreSQL\/Supabase/)
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL
+      else process.env.DATABASE_URL = prevDbUrl
+    }
+
+    // Verifikasi query statistik PostgreSQL (mingguan, bulanan, dan ringkasan) valid & jumlah parameter cocok
+    const captured = []
+    const mockPgDb = {
+      dialect: 'postgres',
+      async all(sql, ...args) {
+        captured.push({ sql, args })
+        return [{ bucket_key: '2026-11-30', omzet: '75000', count: '2', boxes: '3' }]
+      },
+      async get(sql, ...args) {
+        captured.push({ sql, args })
+        return {
+          today_omzet: '75000', today_count: '2', today_boxes: '3',
+          week_omzet: '75000', week_count: '2', week_boxes: '3',
+          month_omzet: '75000', month_count: '2', month_boxes: '3',
+          total_omzet: '75000', total_count: '2', active_orders: '1',
+          all_orders: '3', archived_orders: '1',
+        }
+      },
+    }
+
+    const weekStats = await getSalesStats(mockPgDb, { mode: 'week', metric: 'omzet', now: '2026-12-01T08:00:00.000Z' })
+    assert.equal(weekStats.totals.omzet, 75000)
+    assert.equal(weekStats.totals.count, 2)
+    assert.match(captured[0].sql, /date_trunc\('week'/)
+    assert.equal((captured[0].sql.match(/\?/g) || []).length, captured[0].args.length)
+
+    await getSalesStats(mockPgDb, { mode: 'month', metric: 'count', now: '2026-12-01T08:00:00.000Z' })
+    assert.match(captured[1].sql, /to_char\(.+'YYYY-MM'\)/)
+    assert.equal((captured[1].sql.match(/\?/g) || []).length, captured[1].args.length)
+
+    const summary = await getSummaryStats(mockPgDb, '2026-12-01T08:00:00.000Z')
+    assert.equal(summary.allOrders, 3)
+    assert.equal(summary.archivedOrders, 1)
+    assert.equal(summary.today.omzet, 75000)
+    assert.equal((captured[2].sql.match(/\?/g) || []).length, captured[2].args.length)
   })
 })

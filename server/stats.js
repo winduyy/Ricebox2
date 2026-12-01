@@ -133,38 +133,76 @@ export async function getSalesStats(db, options = {}) {
   const now = options.now ? toDateObj(options.now) : new Date()
 
   const buckets = buildPeriods(mode, now, periodsCount)
-  const rangeStartWib = toWibSqlDateTime(buckets[0].start)
-  const rangeEndWib = toWibSqlDateTime(buckets[buckets.length - 1].end)
+  const isPg = db.dialect === 'postgres'
+  let rows
 
-  const bucketExpr =
-    mode === 'month'
-      ? "strftime('%Y-%m', datetime(created_at, '+7 hours'))"
-      : "date(datetime(created_at, '+7 hours'), 'weekday 0', '-6 days')"
+  if (isPg) {
+    const rangeStartIso = buckets[0].start.toISOString()
+    const rangeEndIso = buckets[buckets.length - 1].end.toISOString()
+    const wibTsExpr = "((created_at::timestamptz) AT TIME ZONE 'Asia/Jakarta')"
+    const bucketExpr =
+      mode === 'month'
+        ? `to_char(${wibTsExpr}, 'YYYY-MM')`
+        : `to_char(date_trunc('week', ${wibTsExpr}), 'YYYY-MM-DD')`
 
-  const where = [
-    'status != ?',
-    "datetime(created_at, '+7 hours') >= ?",
-    "datetime(created_at, '+7 hours') <= ?",
-  ]
-  if (!includeArchived) {
-    where.push('deleted_at IS NULL')
+    const where = [
+      'status != ?',
+      'created_at::timestamptz >= ?::timestamptz',
+      'created_at::timestamptz <= ?::timestamptz',
+    ]
+    if (!includeArchived) {
+      where.push('deleted_at IS NULL')
+    }
+
+    rows = await db.all(
+      `
+        SELECT
+          ${bucketExpr} AS bucket_key,
+          COALESCE(SUM(COALESCE(((totals_json::jsonb)->>'total')::bigint, 0)), 0) AS omzet,
+          COUNT(*) AS count,
+          COALESCE(SUM(COALESCE(((totals_json::jsonb)->>'boxes')::bigint, 0)), 0) AS boxes
+        FROM orders
+        WHERE ${where.join(' AND ')}
+        GROUP BY bucket_key
+      `,
+      CANCELLED,
+      rangeStartIso,
+      rangeEndIso
+    )
+  } else {
+    const rangeStartWib = toWibSqlDateTime(buckets[0].start)
+    const rangeEndWib = toWibSqlDateTime(buckets[buckets.length - 1].end)
+
+    const bucketExpr =
+      mode === 'month'
+        ? "strftime('%Y-%m', datetime(created_at, '+7 hours'))"
+        : "date(datetime(created_at, '+7 hours'), 'weekday 0', '-6 days')"
+
+    const where = [
+      'status != ?',
+      "datetime(created_at, '+7 hours') >= ?",
+      "datetime(created_at, '+7 hours') <= ?",
+    ]
+    if (!includeArchived) {
+      where.push('deleted_at IS NULL')
+    }
+
+    rows = await db.all(
+      `
+        SELECT
+          ${bucketExpr} AS bucket_key,
+          COALESCE(SUM(CAST(COALESCE(json_extract(totals_json, '$.total'), 0) AS INTEGER)), 0) AS omzet,
+          COUNT(*) AS count,
+          COALESCE(SUM(CAST(COALESCE(json_extract(totals_json, '$.boxes'), 0) AS INTEGER)), 0) AS boxes
+        FROM orders
+        WHERE ${where.join(' AND ')}
+        GROUP BY bucket_key
+      `,
+      CANCELLED,
+      rangeStartWib,
+      rangeEndWib
+    )
   }
-
-  const rows = await db.all(
-    `
-      SELECT
-        ${bucketExpr} AS bucket_key,
-        COALESCE(SUM(CAST(COALESCE(json_extract(totals_json, '$.total'), 0) AS INTEGER)), 0) AS omzet,
-        COUNT(*) AS count,
-        COALESCE(SUM(CAST(COALESCE(json_extract(totals_json, '$.boxes'), 0) AS INTEGER)), 0) AS boxes
-      FROM orders
-      WHERE ${where.join(' AND ')}
-      GROUP BY bucket_key
-    `,
-    CANCELLED,
-    rangeStartWib,
-    rangeEndWib
-  )
 
   const byKey = new Map(rows.map((r) => [r.bucket_key, r]))
 
@@ -226,39 +264,48 @@ export async function getSummaryStats(db, nowInput = new Date()) {
   const now = toDateObj(nowInput)
   const p = toWibParts(now)
 
-  const todayStart = toWibSqlDateTime(wibWallToDate(p.year, p.month, p.day, 0, 0, 0, 0))
-  const todayEnd = toWibSqlDateTime(wibWallToDate(p.year, p.month, p.day, 23, 59, 59, 999))
+  const todayStartDate = wibWallToDate(p.year, p.month, p.day, 0, 0, 0, 0)
+  const todayEndDate = wibWallToDate(p.year, p.month, p.day, 23, 59, 59, 999)
 
   const wkStartDate = weekStart(now)
   const wp = toWibParts(wkStartDate)
   const wkEndDate = wibWallToDate(wp.year, wp.month, wp.day + 6, 23, 59, 59, 999)
-  const wkStart = toWibSqlDateTime(wkStartDate)
-  const wkEnd = toWibSqlDateTime(wkEndDate)
 
   const moStartDate = monthStart(now)
   const mp = toWibParts(moStartDate)
   const moEndDate = wibWallToDate(mp.year, mp.month + 1, 0, 23, 59, 59, 999)
-  const moStart = toWibSqlDateTime(moStartDate)
-  const moEnd = toWibSqlDateTime(moEndDate)
 
-  const wibExpr = "datetime(created_at, '+7 hours')"
-  const totalExpr = "CAST(COALESCE(json_extract(totals_json, '$.total'), 0) AS INTEGER)"
-  const boxesExpr = "CAST(COALESCE(json_extract(totals_json, '$.boxes'), 0) AS INTEGER)"
+  const isPg = db.dialect === 'postgres'
+  const todayStart = isPg ? todayStartDate.toISOString() : toWibSqlDateTime(todayStartDate)
+  const todayEnd = isPg ? todayEndDate.toISOString() : toWibSqlDateTime(todayEndDate)
+  const wkStart = isPg ? wkStartDate.toISOString() : toWibSqlDateTime(wkStartDate)
+  const wkEnd = isPg ? wkEndDate.toISOString() : toWibSqlDateTime(wkEndDate)
+  const moStart = isPg ? moStartDate.toISOString() : toWibSqlDateTime(moStartDate)
+  const moEnd = isPg ? moEndDate.toISOString() : toWibSqlDateTime(moEndDate)
+
+  const dateExpr = isPg ? 'created_at::timestamptz' : "datetime(created_at, '+7 hours')"
+  const boundExpr = isPg ? '?::timestamptz' : '?'
+  const totalExpr = isPg
+    ? "COALESCE(((totals_json::jsonb)->>'total')::bigint, 0)"
+    : "CAST(COALESCE(json_extract(totals_json, '$.total'), 0) AS INTEGER)"
+  const boxesExpr = isPg
+    ? "COALESCE(((totals_json::jsonb)->>'boxes')::bigint, 0)"
+    : "CAST(COALESCE(json_extract(totals_json, '$.boxes'), 0) AS INTEGER)"
 
   const row = await db.get(
     `
       SELECT
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS today_omzet,
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS today_count,
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS today_boxes,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN ${totalExpr} ELSE 0 END), 0) AS today_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN 1 ELSE 0 END), 0) AS today_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN ${boxesExpr} ELSE 0 END), 0) AS today_boxes,
 
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS week_omzet,
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS week_count,
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS week_boxes,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN ${totalExpr} ELSE 0 END), 0) AS week_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN 1 ELSE 0 END), 0) AS week_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN ${boxesExpr} ELSE 0 END), 0) AS week_boxes,
 
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS month_omzet,
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS month_count,
-        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS month_boxes,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN ${totalExpr} ELSE 0 END), 0) AS month_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN 1 ELSE 0 END), 0) AS month_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${dateExpr} BETWEEN ${boundExpr} AND ${boundExpr} THEN ${boxesExpr} ELSE 0 END), 0) AS month_boxes,
 
         COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? THEN ${totalExpr} ELSE 0 END), 0) AS total_omzet,
         COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? THEN 1 ELSE 0 END), 0) AS total_count,

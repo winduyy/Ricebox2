@@ -24,14 +24,17 @@ function formatInitError(err) {
   }
   const code = typeof err?.code === 'string' ? err.code : ''
   const msg = String(err?.message || '')
+  if (code === '28P01' || /password authentication failed|tenant or user not found/i.test(msg)) {
+    return 'Autentikasi database Supabase/PostgreSQL gagal. Periksa password dan Connection String pada DATABASE_URL di Environment Variables Vercel lalu Redeploy.'
+  }
   if (/401|403|unauthorized|forbidden|jwt|token/i.test(msg)) {
-    return 'Autentikasi database Turso ditolak. Periksa TURSO_AUTH_TOKEN di Environment Variables Vercel lalu Redeploy.'
+    return 'Autentikasi database ditolak. Periksa token / password database di Environment Variables Vercel lalu Redeploy.'
   }
-  if (/URL_INVALID|ENOTFOUND|ECONNREFUSED|fetch failed|HRANA|SERVER_ERROR|SQLITE/i.test(`${code} ${msg}`)) {
+  if (/URL_INVALID|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|HRANA|SERVER_ERROR|SQLITE|SELF_SIGNED_CERT|3D000|28000/i.test(`${code} ${msg}`)) {
     const suffix = code ? ` (${code})` : ''
-    return `Gagal terhubung ke database Turso${suffix}. Periksa TURSO_DATABASE_URL dan TURSO_AUTH_TOKEN di Environment Variables Vercel lalu Redeploy.`
+    return `Gagal terhubung ke database${suffix}. Periksa DATABASE_URL (Supabase) atau TURSO_DATABASE_URL di Environment Variables Vercel lalu Redeploy.`
   }
-  return 'Gagal menginisialisasi server. Periksa logs Vercel dan Environment Variables (TURSO_DATABASE_URL, TURSO_AUTH_TOKEN).'
+  return 'Gagal menginisialisasi server. Periksa logs Vercel dan Environment Variables (DATABASE_URL untuk Supabase).'
 }
 
 export default async function handler(req, res) {

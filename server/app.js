@@ -227,7 +227,12 @@ export function createApp(db, options = {}) {
   app.get('/api/health', async (_req, res) => {
     try {
       await db.get('SELECT 1 AS ok')
-      res.json({ ok: true, time: new Date().toISOString(), storage: db.isEphemeral ? 'ephemeral' : 'persistent' })
+      res.json({
+        ok: true,
+        time: new Date().toISOString(),
+        storage: db.isEphemeral ? 'ephemeral' : db.dialect === 'postgres' ? 'supabase' : 'persistent',
+        dialect: db.dialect || 'sqlite',
+      })
     } catch {
       res.status(500).json({ ok: false })
     }
@@ -827,7 +832,7 @@ export function createApp(db, options = {}) {
             for (const m of o.chat) {
               const role = ['admin', 'customer', 'system'].includes(m.from) ? m.from : 'system'
               await tx.run(
-                'INSERT OR IGNORE INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?)',
+                'INSERT INTO messages (id, kode, from_role, text, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
                 String(m.id || crypto.randomUUID()),
                 kode,
                 role,

@@ -203,7 +203,7 @@ export default function AdminDashboard() {
 
         {storageMode === 'ephemeral' && (
           <div className="conn-banner" role="status">
-            ⚠️ Mode database sementara aktif (Vercel tanpa Turso). Pesanan dari perangkat/browser lain dapat terpisah antar server atau hilang saat server idle. Setel <code>TURSO_DATABASE_URL</code> &amp; <code>TURSO_AUTH_TOKEN</code> di Environment Variables Vercel lalu Redeploy agar seluruh riwayat pesanan tersimpan permanen.
+            ⚠️ Mode database sementara aktif (Vercel tanpa Supabase/Turso). Pesanan dari perangkat/browser lain dapat terpisah antar server atau hilang saat server idle. Setel <code>DATABASE_URL</code> (Supabase) di Environment Variables Vercel lalu Redeploy agar seluruh riwayat pesanan tersimpan permanen.
           </div>
         )}
 
