@@ -1,5 +1,6 @@
 import { createClient } from '@libsql/client'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const MIGRATIONS = [
@@ -154,15 +155,17 @@ function configError(message) {
 
 export function createDatabaseClient(options = {}) {
   const isVercel = Boolean(options.isVercel ?? process.env.VERCEL)
-  const envUrl = cleanEnvValue(process.env.TURSO_DATABASE_URL)
+  const envUrl = cleanEnvValue(process.env.TURSO_DATABASE_URL) ?? cleanEnvValue(process.env.LIBSQL_URL)
   const envDbPath = cleanEnvValue(process.env.DB_PATH)
-  const rawUrl = options.url ?? envUrl ?? envDbPath ?? 'file:data/ricebox.db'
+  let isEphemeral = Boolean(options.isEphemeral)
+  let rawUrl = options.url ?? envUrl ?? envDbPath ?? 'file:data/ricebox.db'
 
   if (isVercel && !options.url) {
     if (!envUrl) {
-      throw configError('TURSO_DATABASE_URL belum disetel di Environment Variables Vercel.')
-    }
-    if (!/^(libsql|https?|wss?):\/\//i.test(envUrl)) {
+      isEphemeral = true
+      rawUrl = path.join(os.tmpdir(), 'ricebox.db')
+      console.warn(`[db] TURSO_DATABASE_URL belum disetel di Vercel; menggunakan database sementara ${rawUrl}.`)
+    } else if (!/^(libsql|https?|wss?):\/\//i.test(envUrl)) {
       throw configError('TURSO_DATABASE_URL di Vercel harus berupa URL Turso (libsql://... atau https://...), bukan file lokal.')
     }
   }
@@ -175,8 +178,10 @@ export function createDatabaseClient(options = {}) {
     }
   }
 
-  const authToken = options.authToken ?? cleanEnvValue(process.env.TURSO_AUTH_TOKEN)
-  if (isVercel && !options.url) {
+  const authToken = isEphemeral
+    ? undefined
+    : (options.authToken ?? cleanEnvValue(process.env.TURSO_AUTH_TOKEN) ?? cleanEnvValue(process.env.LIBSQL_AUTH_TOKEN))
+  if (isVercel && !options.url && !isEphemeral) {
     if (!authToken) {
       throw configError('TURSO_AUTH_TOKEN belum disetel di Environment Variables Vercel.')
     }
@@ -191,6 +196,7 @@ export function createDatabaseClient(options = {}) {
   return {
     client,
     url,
+    isEphemeral,
     ...base,
     async exec(sql) {
       await client.executeMultiple(sql)

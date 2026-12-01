@@ -1,7 +1,7 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createDatabaseClient, ensureSchema, openDatabase } from './db.js'
-import { createAdmin } from './auth.js'
+import { createAdmin, seedInitialAdmin } from './auth.js'
 import { createApp } from './app.js'
 
 const SAMPLE_ITEMS = [
@@ -393,13 +393,15 @@ describe('Nyam Box Backend API', () => {
     }
   })
 
-  it('memvalidasi konfigurasi Turso di Vercel dan memberi pesan jelas jika tabel admins kosong', async () => {
+  it('mendukung mode sementara (ephemeral) di Vercel tanpa Turso, termasuk sesi lintas instance, serta tetap memvalidasi env Turso jika diisi', async () => {
     const prevUrl = process.env.TURSO_DATABASE_URL
     const prevToken = process.env.TURSO_AUTH_TOKEN
     try {
       delete process.env.TURSO_DATABASE_URL
       delete process.env.TURSO_AUTH_TOKEN
-      assert.throws(() => createDatabaseClient({ isVercel: true }), /TURSO_DATABASE_URL belum disetel/)
+      const fallbackDb = createDatabaseClient({ isVercel: true })
+      assert.equal(fallbackDb.isEphemeral, true)
+      fallbackDb.close()
 
       process.env.TURSO_DATABASE_URL = 'file:data/ricebox.db'
       assert.throws(() => createDatabaseClient({ isVercel: true }), /bukan file lokal/)
@@ -414,6 +416,44 @@ describe('Nyam Box Backend API', () => {
       else process.env.TURSO_DATABASE_URL = prevUrl
       if (prevToken === undefined) delete process.env.TURSO_AUTH_TOKEN
       else process.env.TURSO_AUTH_TOKEN = prevToken
+    }
+
+    // Simulasikan 2 instance Vercel serverless terpisah dalam mode ephemeral (masing-masing DB in-memory sendiri)
+    const ephDb1 = await openDatabase({ url: ':memory:', isEphemeral: true })
+    const ephDb2 = await openDatabase({ url: ':memory:', isEphemeral: true })
+    await seedInitialAdmin(ephDb1, undefined, undefined)
+    await seedInitialAdmin(ephDb2, undefined, undefined)
+
+    const ephApp1 = createApp(ephDb1, { nodeEnv: 'test', cookieSecure: false, disableLoginDelay: true })
+    const ephApp2 = createApp(ephDb2, { nodeEnv: 'test', cookieSecure: false, disableLoginDelay: true })
+    const s1 = await new Promise((resolve) => {
+      const s = ephApp1.listen(0, '127.0.0.1', () => resolve(s))
+    })
+    const s2 = await new Promise((resolve) => {
+      const s = ephApp2.listen(0, '127.0.0.1', () => resolve(s))
+    })
+    try {
+      const loginRes = await fetch(`http://127.0.0.1:${s1.address().port}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'NyamBox2026Admin' }),
+      })
+      assert.equal(loginRes.status, 200)
+      const cookie = (loginRes.headers.get('set-cookie') || '').split(';')[0]
+      assert.ok(cookie.includes('nyambox_admin_sid='))
+
+      // Verifikasi cookie tetap diterima di instance serverless kedua
+      const meRes = await fetch(`http://127.0.0.1:${s2.address().port}/api/admin/me`, {
+        headers: { Cookie: cookie },
+      })
+      assert.equal(meRes.status, 200)
+      const meBody = await meRes.json()
+      assert.equal(meBody.admin.username, 'admin')
+    } finally {
+      await new Promise((resolve) => s1.close(resolve))
+      await new Promise((resolve) => s2.close(resolve))
+      ephDb1.close()
+      ephDb2.close()
     }
 
     const emptyDb = await openDatabase(':memory:')

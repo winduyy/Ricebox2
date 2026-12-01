@@ -67,7 +67,7 @@ export default function AdminLogin({ onSuccess }) {
 
           <label className="al__remember">
             <input type="checkbox" id="admin-remember" checked={f.remember} onChange={e => setF({ ...f, remember: e.target.checked })} />
-            <span className="check" /> Ingat saya di perangkat ini
+            Ingat saya di perangkat ini
           </label>
 
           {err && <div className="al__err">⚠️ {err}</div>}

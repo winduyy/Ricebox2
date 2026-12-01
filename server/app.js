@@ -12,6 +12,7 @@ import {
   sha256,
   randomToken,
   verifyPassword,
+  createAdminSessionToken,
   verifyAdminSession,
   verifyCustomerToken,
 } from './auth.js'
@@ -226,7 +227,7 @@ export function createApp(db, options = {}) {
   app.get('/api/health', async (_req, res) => {
     try {
       await db.get('SELECT 1 AS ok')
-      res.json({ ok: true, time: new Date().toISOString() })
+      res.json({ ok: true, time: new Date().toISOString(), storage: db.isEphemeral ? 'ephemeral' : 'persistent' })
     } catch {
       res.status(500).json({ ok: false })
     }
@@ -286,10 +287,10 @@ export function createApp(db, options = {}) {
     }
 
     loginFailures.delete(ip)
-    const rawSid = randomToken(32)
-    const idHash = sha256(rawSid)
     const days = parsed.data.remember ? 30 : 7
     const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString()
+    const rawSid = createAdminSessionToken(db, admin.username, expiresAt)
+    const idHash = sha256(rawSid)
 
     await db.run(
       'INSERT INTO admin_sessions (id_hash, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
@@ -316,7 +317,12 @@ export function createApp(db, options = {}) {
     if (sid) {
       await db.run('DELETE FROM admin_sessions WHERE id_hash = ?', sha256(sid))
     }
-    res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' })
+    res.clearCookie(ADMIN_COOKIE_NAME, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: cookieSecure,
+      path: '/',
+    })
     res.json({ ok: true })
   })
 
