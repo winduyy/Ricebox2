@@ -248,23 +248,24 @@ export async function getSummaryStats(db, nowInput = new Date()) {
   const row = await db.get(
     `
       SELECT
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS today_omzet,
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS today_count,
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS today_boxes,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS today_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS today_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS today_boxes,
 
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS week_omzet,
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS week_count,
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS week_boxes,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS week_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS week_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS week_boxes,
 
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS month_omzet,
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS month_count,
-        COALESCE(SUM(CASE WHEN status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS month_boxes,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${totalExpr} ELSE 0 END), 0) AS month_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS month_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? AND ${wibExpr} BETWEEN ? AND ? THEN ${boxesExpr} ELSE 0 END), 0) AS month_boxes,
 
-        COALESCE(SUM(CASE WHEN status != ? THEN ${totalExpr} ELSE 0 END), 0) AS total_omzet,
-        COALESCE(SUM(CASE WHEN status != ? THEN 1 ELSE 0 END), 0) AS total_count,
-        COALESCE(SUM(CASE WHEN status IN ('Pesanan Dibuat', 'Diantar') THEN 1 ELSE 0 END), 0) AS active_orders
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? THEN ${totalExpr} ELSE 0 END), 0) AS total_omzet,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status != ? THEN 1 ELSE 0 END), 0) AS total_count,
+        COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status IN ('Pesanan Dibuat', 'Diantar') THEN 1 ELSE 0 END), 0) AS active_orders,
+        COUNT(*) AS all_orders,
+        COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived_orders
       FROM orders
-      WHERE deleted_at IS NULL
     `,
     CANCELLED, todayStart, todayEnd,
     CANCELLED, todayStart, todayEnd,
@@ -303,5 +304,7 @@ export async function getSummaryStats(db, nowInput = new Date()) {
     avgOrderValue: totalOrders > 0 ? Math.round(totalOmzet / totalOrders) : 0,
     totalOrders,
     totalOmzet,
+    allOrders: Number(row?.all_orders || 0),
+    archivedOrders: Number(row?.archived_orders || 0),
   }
 }

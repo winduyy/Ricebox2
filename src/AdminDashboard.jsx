@@ -10,6 +10,7 @@ import {
   exportOrdersUrl,
   fetchSalesStats,
   fetchSummaryStats,
+  fetchHealth,
   subscribeOrderStream,
   fmtDate,
   fmtTime,
@@ -35,17 +36,20 @@ export default function AdminDashboard() {
 
   const [chartMode, setChartMode] = useState('week')
   const [chartMetric, setChartMetric] = useState('omzet')
+  const [chartIncludeArchived, setChartIncludeArchived] = useState(false)
   const [salesData, setSalesData] = useState(null)
   const [salesLoading, setSalesLoading] = useState(true)
   const [salesError, setSalesError] = useState(null)
   const [summaryData, setSummaryData] = useState(null)
+  const [storageMode, setStorageMode] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
   const sseDebounceRef = useRef(null)
 
-  const loadSales = useCallback(async (mode, metric) => {
+  const loadSales = useCallback(async (mode, metric, includeArchived = false) => {
     setSalesLoading(true)
     setSalesError(null)
     try {
-      const data = await fetchSalesStats({ mode, metric })
+      const data = await fetchSalesStats({ mode, metric, includeArchived })
       setSalesData(data)
     } catch (err) {
       setSalesError(err.message || 'Gagal memuat grafik penjualan.')
@@ -66,18 +70,23 @@ export default function AdminDashboard() {
   useEffect(() => {
     let active = true
     Promise.resolve().then(() => {
-      if (active) loadSales(chartMode, chartMetric)
+      if (active) loadSales(chartMode, chartMetric, chartIncludeArchived)
     })
     return () => {
       active = false
     }
-  }, [chartMode, chartMetric, loadSales])
+  }, [chartMode, chartMetric, chartIncludeArchived, loadSales])
 
   useEffect(() => {
     let active = true
     fetchSummaryStats()
       .then((data) => {
         if (active) setSummaryData(data)
+      })
+      .catch(() => {})
+    fetchHealth()
+      .then((h) => {
+        if (active && h?.storage) setStorageMode(h.storage)
       })
       .catch(() => {})
     return () => {
@@ -89,15 +98,15 @@ export default function AdminDashboard() {
     const unsub = subscribeOrderStream(() => {
       if (sseDebounceRef.current) clearTimeout(sseDebounceRef.current)
       sseDebounceRef.current = setTimeout(() => {
-        loadSales(chartMode, chartMetric)
+        loadSales(chartMode, chartMetric, chartIncludeArchived)
         loadSummary()
-      }, 1000)
+      }, 600)
     })
     return () => {
       unsub()
       if (sseDebounceRef.current) clearTimeout(sseDebounceRef.current)
     }
-  }, [chartMode, chartMetric, loadSales, loadSummary])
+  }, [chartMode, chartMetric, chartIncludeArchived, loadSales, loadSummary])
 
   const handleExportChartCSV = () => {
     if (!salesData?.periods?.length) return
@@ -143,13 +152,27 @@ export default function AdminDashboard() {
     try {
       const res = await importLocalOrders()
       await refresh()
-      loadSales(chartMode, chartMetric)
+      loadSales(chartMode, chartMetric, chartIncludeArchived)
       loadSummary()
       setMigrateMsg(`✅ Migrasi selesai: ${res.uploaded} diunggah, ${res.skipped} dilewati (sudah ada), ${res.failed} gagal.`)
     } catch (err) {
       setMigrateMsg(`⚠️ Gagal mengunggah: ${err.message}`)
     } finally {
       setMigrating(false)
+    }
+  }
+
+  const handleRefreshAll = async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      await Promise.all([
+        refresh(),
+        loadSales(chartMode, chartMetric, chartIncludeArchived),
+        loadSummary(),
+      ])
+    } finally {
+      setRefreshing(false)
     }
   }
 
@@ -160,7 +183,7 @@ export default function AdminDashboard() {
     try {
       await fn()
       if (onDone) onDone()
-      loadSales(chartMode, chartMetric)
+      loadSales(chartMode, chartMetric, chartIncludeArchived)
       loadSummary()
     } catch (err) {
       setActionErr(err.message || 'Gagal memproses aksi pesanan. Coba lagi.')
@@ -178,6 +201,12 @@ export default function AdminDashboard() {
           <p>Kelola pesanan, perbarui status pengantaran, dan balas chat pelanggan.</p>
         </div>
 
+        {storageMode === 'ephemeral' && (
+          <div className="conn-banner" role="status">
+            ⚠️ Mode database sementara aktif (Vercel tanpa Turso). Pesanan dari perangkat/browser lain dapat terpisah antar server atau hilang saat server idle. Setel <code>TURSO_DATABASE_URL</code> &amp; <code>TURSO_AUTH_TOKEN</code> di Environment Variables Vercel lalu Redeploy agar seluruh riwayat pesanan tersimpan permanen.
+          </div>
+        )}
+
         {error && (
           <div className="conn-banner" role="status">
             ⚠️ {error}
@@ -185,7 +214,16 @@ export default function AdminDashboard() {
         )}
 
         <div className="admin-stats">
-          <div className="stat"><b>{orders.length}</b><span>{showArchived ? 'Pesanan diarsipkan' : 'Total pesanan'}</span></div>
+          <div className="stat">
+            <b>{showArchived ? orders.length : (summaryData?.allOrders ?? orders.length)}</b>
+            <span>
+              {showArchived
+                ? 'Pesanan diarsipkan'
+                : summaryData?.archivedOrders > 0
+                  ? `Total pesanan (${orders.length} aktif · ${summaryData.archivedOrders} arsip)`
+                  : 'Total pesanan'}
+            </span>
+          </div>
           <div className="stat"><b>{count('Pesanan Dibuat')}</b><span>🧾 Perlu disiapkan</span></div>
           <div className="stat"><b>{count('Diantar')}</b><span>🛵 Sedang diantar</span></div>
           <div className="stat"><b>{rupiah(omzet)}</b><span>Omzet</span></div>
@@ -257,12 +295,29 @@ export default function AdminDashboard() {
               </div>
               <button
                 type="button"
+                id="chart-include-archived"
+                className={`pill ${chartIncludeArchived ? 'pill--active' : ''}`}
+                onClick={() => setChartIncludeArchived(v => !v)}
+              >
+                🗂️ Sertakan Arsip
+              </button>
+              <button
+                type="button"
                 id="chart-export-csv"
                 className="btn btn--ghost btn--sm"
                 onClick={handleExportChartCSV}
                 disabled={!salesData?.periods?.length}
               >
                 ⬇️ Ekspor CSV
+              </button>
+              <button
+                type="button"
+                id="admin-refresh-all"
+                className="btn btn--ghost btn--sm"
+                onClick={handleRefreshAll}
+                disabled={refreshing}
+              >
+                {refreshing ? '⏳ Memuat…' : '🔄 Muat Ulang'}
               </button>
             </div>
           </div>
@@ -305,19 +360,26 @@ export default function AdminDashboard() {
                 type="button"
                 id="chart-retry"
                 className="btn btn--primary btn--sm"
-                onClick={() => loadSales(chartMode, chartMetric)}
+                onClick={() => loadSales(chartMode, chartMetric, chartIncludeArchived)}
               >
                 Coba lagi
               </button>
             </div>
-          ) : !salesData || salesData.totals.count === 0 ? (
+          ) : salesData?.periods?.length ? (
+            <>
+              {salesData.totals.count === 0 && (
+                <p className="muted small" style={{ marginBottom: 10 }}>
+                  📊 Belum ada transaksi aktif pada rentang {chartMode === 'month' ? 'bulanan' : 'mingguan'} ini — grafik akan langsung terisi saat pesanan masuk.
+                </p>
+              )}
+              <SalesChart periods={salesData.periods} metric={chartMetric} mode={chartMode} />
+            </>
+          ) : (
             <div className="sales-panel__state">
               <div style={{ fontSize: '2.2rem' }}>📊</div>
               <b>Belum ada pesanan pada periode ini</b>
               <p className="muted small">Grafik penjualan akan terisi otomatis saat pesanan masuk.</p>
             </div>
-          ) : (
-            <SalesChart periods={salesData.periods} metric={chartMetric} mode={chartMode} />
           )}
         </div>
 
@@ -339,7 +401,7 @@ export default function AdminDashboard() {
             onClick={() => { setShowArchived(a => !a); setFilter('Semua'); setSelected(null); setActionErr('') }}
             id="admin-filter-arsip"
           >
-            🗂️ Arsip
+            🗂️ Arsip{summaryData?.archivedOrders > 0 ? ` (${summaryData.archivedOrders})` : ''}
           </button>
           <span style={{ flex: 1 }} />
           <a className="btn btn--ghost btn--sm" href={exportOrdersUrl('json')} download id="admin-export-json">⬇️ Ekspor JSON</a>

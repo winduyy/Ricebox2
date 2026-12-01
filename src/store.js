@@ -341,6 +341,10 @@ export async function fetchSummaryStats() {
   return api.get('/api/admin/stats/summary')
 }
 
+export async function fetchHealth() {
+  return api.get('/api/health')
+}
+
 /* ───────── Hook useOrders (Polling Ringan /api/changes + Page Visibility + Backoff) ───────── */
 
 export function useOrders(opts = {}) {
