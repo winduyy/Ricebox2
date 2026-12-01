@@ -6,18 +6,23 @@ export default function AdminLogin({ onSuccess }) {
   const [show, setShow] = useState(false)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
-  const [shake, setShake] = useState(0)
+  const [shake, setShake] = useState(false)
+
+  const triggerShake = () => {
+    setShake(false)
+    requestAnimationFrame(() => setShake(true))
+  }
 
   const submit = async (e) => {
     e.preventDefault()
-    if (!f.username.trim() || !f.password) { setErr('Username dan password wajib diisi'); setShake(s => s + 1); return }
+    if (!f.username.trim() || !f.password) { setErr('Username dan password wajib diisi'); triggerShake(); return }
     setLoading(true); setErr('')
     const res = await adminLogin(f.username.trim(), f.password, f.remember)
     if (res.ok) {
       onSuccess(res.admin)
     } else {
       setErr(res.error || 'Username atau password salah')
-      setShake(s => s + 1)
+      triggerShake()
       setLoading(false)
     }
   }
@@ -40,7 +45,7 @@ export default function AdminLogin({ onSuccess }) {
       </section>
 
       <section className="al__form-wrap">
-        <form key={shake} className={`al__form ${shake ? 'shake' : ''}`} onSubmit={submit} noValidate>
+        <form className={`al__form ${shake ? 'shake' : ''}`} onAnimationEnd={() => setShake(false)} onSubmit={submit} noValidate>
           <div className="al__lock">🔐</div>
           <h2>Masuk Admin</h2>
           <p className="muted">Halaman ini khusus pengelola Nyam Box.</p>

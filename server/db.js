@@ -76,6 +76,13 @@ const MIGRATIONS = [
     async up(db) {
       await db.exec(`
         CREATE INDEX IF NOT EXISTS idx_orders_created_at_status ON orders(created_at, status);
+      `)
+    },
+  },
+  {
+    version: 3,
+    async up(db) {
+      await db.exec(`
         CREATE INDEX IF NOT EXISTS idx_orders_updated_at ON orders(updated_at);
         CREATE INDEX IF NOT EXISTS idx_messages_at ON messages(at);
 

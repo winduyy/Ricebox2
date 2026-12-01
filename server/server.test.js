@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { openDatabase } from './db.js'
+import { createDatabaseClient, ensureSchema, openDatabase } from './db.js'
 import { createAdmin } from './auth.js'
 import { createApp } from './app.js'
 
@@ -336,6 +336,60 @@ describe('Nyam Box Backend API', () => {
       }
     } finally {
       await new Promise((resolve) => server2.close(resolve))
+    }
+  })
+
+  it('memigrasikan database lama v2 tanpa rate_limits dan audit_log sehingga login admin tetap berjalan', async () => {
+    const legacyDb = createDatabaseClient({ url: ':memory:' })
+    try {
+      await legacyDb.exec(`
+        CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        CREATE TABLE orders (
+          kode TEXT PRIMARY KEY, nama TEXT NOT NULL, wa TEXT NOT NULL, wa_norm TEXT NOT NULL,
+          label TEXT DEFAULT '', tanggal TEXT NOT NULL, jam TEXT NOT NULL, alamat TEXT NOT NULL,
+          catatan TEXT DEFAULT '', bayar TEXT NOT NULL, items_json TEXT NOT NULL, totals_json TEXT NOT NULL,
+          status TEXT NOT NULL, stage TEXT DEFAULT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          deleted_at TEXT DEFAULT NULL, deleted_by TEXT DEFAULT NULL, unread_admin INTEGER NOT NULL DEFAULT 0,
+          unread_customer INTEGER NOT NULL DEFAULT 0, history_json TEXT NOT NULL, extra_json TEXT DEFAULT NULL
+        );
+        CREATE TABLE messages (
+          id TEXT PRIMARY KEY, kode TEXT NOT NULL REFERENCES orders(kode) ON DELETE RESTRICT,
+          from_role TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL
+        );
+        CREATE TABLE admins (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE admin_sessions (
+          id_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+          expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        INSERT INTO schema_version (version, applied_at) VALUES (1, '2026-11-27T00:00:00.000Z');
+        INSERT INTO schema_version (version, applied_at) VALUES (2, '2026-11-29T00:00:00.000Z');
+      `)
+
+      await ensureSchema(legacyDb)
+      await createAdmin(legacyDb, 'admin', 'NyamBox2026Admin')
+
+      const legacyApp = createApp(legacyDb, { nodeEnv: 'test', cookieSecure: false, disableLoginDelay: true })
+      const legacyServer = await new Promise((resolve) => {
+        const s = legacyApp.listen(0, '127.0.0.1', () => resolve(s))
+      })
+      try {
+        const addr = legacyServer.address()
+        const res = await fetch(`http://127.0.0.1:${addr.port}/api/admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'admin', password: 'NyamBox2026Admin' }),
+        })
+        assert.equal(res.status, 200)
+        const body = await res.json()
+        assert.equal(body.admin.username, 'admin')
+      } finally {
+        await new Promise((resolve) => legacyServer.close(resolve))
+      }
+    } finally {
+      legacyDb.close()
     }
   })
 })
